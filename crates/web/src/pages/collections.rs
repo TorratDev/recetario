@@ -1,0 +1,117 @@
+use leptos::prelude::*;
+use recetario_core::CreateCollectionRequest;
+
+use crate::server_fns::{create_collection_fn, list_collections_fn};
+
+#[component]
+pub fn CollectionsPage() -> impl IntoView {
+    let (name, set_name) = signal(String::new());
+    let (description, set_description) = signal(String::new());
+    let (is_public, set_is_public) = signal(false);
+    let (refresh_tick, set_refresh_tick) = signal(0_u32);
+    let (error_msg, set_error_msg) = signal(Option::<String>::None);
+
+    let collections = Resource::new(
+        move || refresh_tick.get(),
+        |_| async move { list_collections_fn().await },
+    );
+
+    let create_action = Action::new(move |req: &CreateCollectionRequest| {
+        let req = req.clone();
+        async move { create_collection_fn(req).await }
+    });
+
+    Effect::new(move |_| {
+        if let Some(res) = create_action.value().get() {
+            match res {
+                Ok(_) => {
+                    set_name.set(String::new());
+                    set_description.set(String::new());
+                    set_is_public.set(false);
+                    set_error_msg.set(None);
+                    set_refresh_tick.update(|n| *n += 1);
+                }
+                Err(e) => set_error_msg.set(Some(e.to_string())),
+            }
+        }
+    });
+
+    view! {
+        <h1 style="margin-top:0;">"Colecciones"</h1>
+
+        <div class="card" style="margin-bottom:1.5rem;">
+            <form
+                on:submit=move |ev| {
+                    ev.prevent_default();
+                    create_action.dispatch(CreateCollectionRequest {
+                        name: name.get(),
+                        description: description.get(),
+                        is_public: is_public.get(),
+                    });
+                }
+            >
+                <div class="row-actions">
+                    <div class="field" style="flex:1; min-width:200px; margin-bottom:0;">
+                        <label for="col-name">"Nombre de la colección"</label>
+                        <input
+                            id="col-name"
+                            type="text"
+                            required
+                            placeholder="Ej. Comidas de domingo"
+                            prop:value=name
+                            on:input=move |ev| set_name.set(event_target_value(&ev))
+                        />
+                    </div>
+                    <div class="field" style="flex:2; min-width:220px; margin-bottom:0;">
+                        <label for="col-desc">"Descripción"</label>
+                        <input
+                            id="col-desc"
+                            type="text"
+                            placeholder="Recetas favoritas de la familia"
+                            prop:value=description
+                            on:input=move |ev| set_description.set(event_target_value(&ev))
+                        />
+                    </div>
+                    <label style="display:flex; align-items:center; gap:0.4rem; margin-top:1.3rem;">
+                        <input
+                            type="checkbox"
+                            prop:checked=is_public
+                            on:change=move |ev| set_is_public.set(event_target_checked(&ev))
+                        />
+                        <span>"Pública"</span>
+                    </label>
+                    <button type="submit" class="btn" style="margin-top:1.3rem;">"Crear"</button>
+                </div>
+                {move || error_msg.get().map(|e| view! { <p class="error-text">{e}</p> })}
+            </form>
+        </div>
+
+        <Suspense fallback=move || view! { <p class="muted">"Cargando colecciones..."</p> }>
+            {move || {
+                collections.get().map(|res| match res {
+                    Ok(list) if list.is_empty() => view! {
+                        <div class="card">
+                            <p class="muted">"Aún no has creado ninguna colección."</p>
+                        </div>
+                    }.into_any(),
+                    Ok(list) => view! {
+                        <div class="grid">
+                            {list.into_iter().map(|c| view! {
+                                <div class="card">
+                                    <span class="badge">{if c.is_public { "Pública" } else { "Privada" }}</span>
+                                    <h3>{c.name}</h3>
+                                    <p class="muted">{c.description}</p>
+                                </div>
+                            }).collect_view()}
+                        </div>
+                    }.into_any(),
+                    Err(e) => view! {
+                        <div class="card">
+                            <p class="muted">{format!("Inicia sesión para gestionar tus colecciones ({e}).")}</p>
+                        </div>
+                    }.into_any(),
+                })
+            }}
+        </Suspense>
+    }
+}

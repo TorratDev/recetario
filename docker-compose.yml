@@ -1,20 +1,24 @@
 services:
   api:
     build:
-      context: ./backend
+      context: .
       dockerfile: Dockerfile
     ports:
       - "${PORT:-8080}:8080"
     environment:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env — see .env.example}
-      DB_PATH: /app/data/recipeapp.db
+      DATABASE_URL: sqlite:///app/data/recetario.db
       UPLOAD_DIR: /app/uploads
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-qwen2.5vl}
       PORT: "8080"
     volumes:
-      - recipeapp-db:/app/data
-      - recipeapp-uploads:/app/uploads
+      - recetario-db:/app/data
+      - recetario-uploads:/app/uploads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
 volumes:
-  recipeapp-db:
-  recipeapp-uploads:
+  recetario-db:
+  recetario-uploads:

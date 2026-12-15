@@ -12,6 +12,7 @@ import com.recipeapp.presentation.auth.RegisterScreen
 import com.recipeapp.presentation.recipes.RecipeCreateScreen
 import com.recipeapp.presentation.recipes.RecipeDetailScreen
 import com.recipeapp.presentation.recipes.RecipeListScreen
+import com.recipeapp.presentation.shopping.ShoppingListScreen
 
 object Routes {
     const val LOGIN = "login"
@@ -19,6 +20,7 @@ object Routes {
     const val RECIPES = "recipes"
     const val RECIPE_CREATE = "recipes/new"
     const val RECIPE_DETAIL = "recipes/{recipeId}"
+    const val SHOPPING_LIST = "shopping-list"
 
     fun recipeDetail(id: String) = "recipes/$id"
 }
@@ -49,7 +51,8 @@ fun RecipeNavigation(navController: NavHostController = rememberNavController())
         composable(Routes.RECIPES) {
             RecipeListScreen(
                 onOpenRecipe = { id -> navController.navigate(Routes.recipeDetail(id)) },
-                onCreateRecipe = { navController.navigate(Routes.RECIPE_CREATE) }
+                onCreateRecipe = { navController.navigate(Routes.RECIPE_CREATE) },
+                onOpenShoppingList = { navController.navigate(Routes.SHOPPING_LIST) }
             )
         }
         composable(Routes.RECIPE_CREATE) {
@@ -66,6 +69,9 @@ fun RecipeNavigation(navController: NavHostController = rememberNavController())
             arguments = listOf(navArgument("recipeId") { type = NavType.StringType })
         ) {
             RecipeDetailScreen()
+        }
+        composable(Routes.SHOPPING_LIST) {
+            ShoppingListScreen(onBack = { navController.popBackStack() })
         }
     }
 }

@@ -1,49 +1,37 @@
-.PHONY: help build run test lint db-reset bench-search
+.PHONY: help build check run desktop-run desktop-check lint wasm-check db-reset
 
-# Default target
 help:
-	@echo "🍲 RecipeApp Development Commands"
+	@echo "Recetario Development Commands"
 	@echo "=============================="
-	@echo ""
-	@echo "📱 Development:"
-	@echo "  make run          - Build and run the server (creates the SQLite db on first run)"
-	@echo "  make build        - Build the server binary"
-	@echo "  make test         - Run all tests"
-	@echo "  make lint         - Run Go linter"
-	@echo "  make bench-search - Benchmark the search repository (docs/search/BENCHMARKS.md)"
-	@echo ""
-	@echo "📊 Database (SQLite):"
-	@echo "  make db-reset     - Delete the local SQLite database (recreated on next run)"
-	@echo ""
-	@echo "Example usage:"
-	@echo "  make run"
+	@echo "  make run           - Run the Rust Axum + Leptos server"
+	@echo "  make desktop-run   - Run the native GPUI desktop app"
+	@echo "  make desktop-check - Type-check the GPUI desktop crate"
+	@echo "  make check         - Type-check the default workspace"
+	@echo "  make build         - Build the default workspace"
+	@echo "  make lint          - Run clippy with -D warnings"
+	@echo "  make wasm-check    - Check recetario-web compiles for wasm32"
+	@echo "  make db-reset      - Delete local recetario.db"
+
+check:
+	cargo check
 
 build:
-	@echo "🔨 Building RecipeApp..."
-	cd backend && go build -o recipe-server ./cmd
+	cargo build
 
-run: build
-	@echo "🚀 Starting RecipeApp server..."
-	cd backend && ./recipe-server
+run:
+	cargo run -p recetario-server
 
-test:
-	@echo "🧪 Running tests..."
-	cd backend && go test ./...
+desktop-run:
+	cargo run -p recetario-desktop
+
+desktop-check:
+	cargo check -p recetario-desktop
 
 lint:
-	@echo "🔍 Running linter..."
-	cd backend && golangci-lint run
+	cargo clippy --all-targets -- -D warnings
 
-bench-search:
-	@echo "⏱️  Benchmarking search (see docs/search/BENCHMARKS.md)..."
-	cd backend && go test ./internal/repositories/... -run '^$$' -bench . -benchtime=1x -benchmem -timeout 300s
+wasm-check:
+	cargo check -p recetario-web --target wasm32-unknown-unknown --features hydrate
 
-# Database commands (SQLite)
-# The server creates and seeds backend/recipeapp.db automatically on startup via
-# database.ApplySchema, so there is no separate migrate/seed step.
 db-reset:
-	@echo "⚠️ Resetting the local SQLite database (dangerous)..."
-	@echo "This deletes backend/recipeapp.db; it is recreated and seeded on the next run."
-	@read -p "Are you sure? [y/N] " confirm && [ "$$confirm" = "y" ] || [ "$$confirm" = "Y" ]
-	rm -f backend/recipeapp.db
-	@echo "Database removed. Run 'make run' to recreate and seed it."
+	rm -f recetario.db recetario.db-shm recetario.db-wal

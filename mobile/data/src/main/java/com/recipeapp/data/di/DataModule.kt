@@ -4,8 +4,10 @@ import com.recipeapp.data.auth.AuthRepositoryImpl
 import com.recipeapp.data.auth.SessionStore
 import com.recipeapp.data.auth.TokenStore
 import com.recipeapp.data.recipe.RecipeRepositoryImpl
+import com.recipeapp.data.shopping.ShoppingListRepositoryImpl
 import com.recipeapp.domain.repository.AuthRepository
 import com.recipeapp.domain.repository.RecipeRepository
+import com.recipeapp.domain.repository.ShoppingListRepository
 import com.recipeapp.network.AuthTokenProvider
 import dagger.Binds
 import dagger.Module
@@ -24,6 +26,10 @@ abstract class DataModule {
     @Binds
     @Singleton
     abstract fun bindRecipeRepository(impl: RecipeRepositoryImpl): RecipeRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindShoppingListRepository(impl: ShoppingListRepositoryImpl): ShoppingListRepository
 
     @Binds
     @Singleton

@@ -11,6 +11,7 @@ import com.recipeapp.domain.repository.AuthRepository
 import com.recipeapp.network.api.AuthApi
 import com.recipeapp.network.dto.AuthResponseDto
 import com.recipeapp.network.dto.LoginRequestDto
+import com.recipeapp.network.dto.RefreshRequestDto
 import com.recipeapp.network.dto.RegisterRequestDto
 import com.recipeapp.network.dto.UserDto
 import kotlinx.coroutines.flow.Flow
@@ -51,17 +52,12 @@ class AuthRepositoryImpl @Inject constructor(
             onFailure = { it.toUiError(gson) }
         )
 
-    /**
-     * The backend only re-signs a token that is still valid — it has no
-     * separate long-lived refresh token. If the current token already
-     * expired, this call 401s too; on that failure we clear the local
-     * session so the caller falls back to a full re-login instead of
-     * retrying forever.
-     */
-    override suspend fun refresh(): UiResult<Unit> =
-        runCatching { authApi.refresh() }.fold(
+    override suspend fun refresh(): UiResult<Unit> {
+        val currentRefresh = tokenStore.session.value?.refreshToken
+            ?: return UiResult.Error("No hay sesión activa", isUnauthorized = true)
+        return runCatching { authApi.refresh(RefreshRequestDto(currentRefresh)) }.fold(
             onSuccess = { dto ->
-                tokenStore.updateToken(dto.token, dto.expiresIn)
+                tokenStore.updateTokens(dto.accessToken, dto.refreshToken, dto.expiresIn)
                 UiResult.Success(Unit)
             },
             onFailure = { error ->
@@ -69,14 +65,19 @@ class AuthRepositoryImpl @Inject constructor(
                 error.toUiError(gson)
             }
         )
+    }
 
     override suspend fun logout() {
-        runCatching { authApi.logout() }
+        val currentRefresh = tokenStore.session.value?.refreshToken
+        runCatching {
+            authApi.logout(currentRefresh?.let { RefreshRequestDto(it) })
+        }
         tokenStore.clear()
     }
 
     private fun AuthResponseDto.toSession() = AuthSession(
-        token = token,
+        accessToken = accessToken,
+        refreshToken = refreshToken,
         user = user.toDomain(),
         expiresIn = expiresIn
     )
@@ -87,6 +88,7 @@ class AuthRepositoryImpl @Inject constructor(
         username = username,
         firstName = firstName,
         lastName = lastName,
-        avatarUrl = avatarUrl
+        avatarUrl = avatarUrl,
+        isAdmin = isAdmin
     )
 }

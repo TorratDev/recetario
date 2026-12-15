@@ -34,15 +34,19 @@ class TokenStore @Inject constructor(
     private val _session = MutableStateFlow(readSession())
     override val session: StateFlow<AuthSession?> = _session
 
-    override fun currentToken(): String? = _session.value?.token
+    override fun currentToken(): String? = _session.value?.accessToken
 
     override fun save(authSession: AuthSession) {
         prefs.edit().putString(KEY_SESSION, gson.toJson(authSession)).apply()
         _session.value = authSession
     }
 
-    override fun updateToken(token: String, expiresIn: Long) {
-        val updated = _session.value?.copy(token = token, expiresIn = expiresIn) ?: return
+    override fun updateTokens(accessToken: String, refreshToken: String, expiresIn: Long) {
+        val updated = _session.value?.copy(
+            accessToken = accessToken,
+            refreshToken = refreshToken,
+            expiresIn = expiresIn
+        ) ?: return
         save(updated)
     }
 

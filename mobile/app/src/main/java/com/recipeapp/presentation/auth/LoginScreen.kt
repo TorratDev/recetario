@@ -39,12 +39,12 @@ fun LoginScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(text = "Recipe App", style = MaterialTheme.typography.headlineMedium)
+        Text(text = "Recetario", style = MaterialTheme.typography.headlineMedium)
 
         OutlinedTextField(
             value = state.email,
             onValueChange = viewModel::onEmailChange,
-            label = { Text("Email") },
+            label = { Text("Correo electrónico") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth()
         )
@@ -52,7 +52,7 @@ fun LoginScreen(
         OutlinedTextField(
             value = state.password,
             onValueChange = viewModel::onPasswordChange,
-            label = { Text("Password") },
+            label = { Text("Contraseña") },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth()
@@ -68,12 +68,12 @@ fun LoginScreen(
             if (state.isLoading) {
                 CircularProgressIndicator(modifier = Modifier.padding(2.dp))
             } else {
-                Text("Log in")
+                Text("Iniciar sesión")
             }
         }
 
         TextButton(onClick = onNavigateToRegister, modifier = Modifier.fillMaxWidth()) {
-            Text("Need an account? Register")
+            Text("¿No tienes cuenta? Regístrate")
         }
     }
 }
