@@ -3,6 +3,7 @@ use leptos_router::components::A;
 use recetario_core::Difficulty;
 
 use crate::server_fns::list_recipes_fn;
+use crate::CurrentUserResource;
 
 fn difficulty_label(d: Difficulty) -> &'static str {
     match d {
@@ -16,6 +17,7 @@ fn difficulty_label(d: Difficulty) -> &'static str {
 pub fn RecipesPage() -> impl IntoView {
     let (search, set_search) = signal(String::new());
     let (difficulty, set_difficulty) = signal(String::from("all"));
+    let current_user = expect_context::<CurrentUserResource>().0;
 
     let recipes = Resource::new(
         move || (search.get(), difficulty.get()),
@@ -38,7 +40,14 @@ pub fn RecipesPage() -> impl IntoView {
             <div class="container">
                 <div class="page-head">
                     <h1>"Recetas"</h1>
-                    <A href="/recipes/new" attr:class="btn">"Nueva receta"</A>
+                    <Suspense fallback=|| ()>
+                        {move || match current_user.get() {
+                            Some(Ok(Some(_))) => view! {
+                                <A href="/recipes/new" attr:class="btn">"Nueva receta"</A>
+                            }.into_any(),
+                            _ => ().into_any(),
+                        }}
+                    </Suspense>
                 </div>
 
                 <div class="filter-bar">

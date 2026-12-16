@@ -7,18 +7,22 @@ use axum::body::Body;
 use axum::extract::{FromRef, State};
 use axum::http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, Method, Request};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::Router;
 use leptos::config::LeptosOptions;
 use leptos::prelude::provide_context;
-use leptos_axum::{generate_route_list, handle_server_fns_with_context, LeptosRoutes};
+use leptos_axum::{
+    generate_route_list, handle_server_fns_with_context, render_app_to_stream_with_context,
+    LeptosRoutes,
+};
 use recetario_core::CurrentUser;
 use recetario_web::{shell, App};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use tower_http::cors::CorsLayer;
 use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
 use crate::auth::OptionalAuthUser;
@@ -62,10 +66,74 @@ impl AppState {
 }
 
 pub fn default_leptos_options() -> LeptosOptions {
+    let site_root = std::env::var("SITE_ROOT").unwrap_or_else(|_| "target/site".to_string());
     LeptosOptions::builder()
         .output_name("recetario-web")
+        .site_root(site_root)
         .site_pkg_dir("pkg")
         .build()
+}
+
+fn is_auth_only_path(path: &str) -> bool {
+    matches!(path, "/recipes/new" | "/shopping-list" | "/collections")
+}
+
+fn is_guest_only_path(path: &str) -> bool {
+    matches!(path, "/login" | "/register")
+}
+
+fn encode_next_param(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(byte as char);
+            }
+            _ => {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    out
+}
+
+async fn leptos_ssr_handler(
+    State(state): State<AppState>,
+    OptionalAuthUser(auth): OptionalAuthUser,
+    req: Request<Body>,
+) -> Response {
+    let path = req.uri().path();
+
+    if auth.is_none() && is_auth_only_path(path) {
+        let next = req
+            .uri()
+            .path_and_query()
+            .map(|pq| pq.as_str())
+            .unwrap_or(path);
+        let location = format!("/login?next={}", encode_next_param(next));
+        return Redirect::to(&location).into_response();
+    }
+
+    if auth.is_some() && is_guest_only_path(path) {
+        return Redirect::to("/recipes").into_response();
+    }
+
+    let pool = state.pool.clone();
+    let opts = state.leptos_options.clone();
+    let current_user = auth.map(|u| CurrentUser {
+        id: u.user_id,
+        email: u.email,
+        is_admin: u.is_admin,
+    });
+
+    render_app_to_stream_with_context(
+        move || {
+            provide_context(pool.clone());
+            provide_context(current_user.clone());
+        },
+        move || shell(opts.clone()),
+    )(req)
+    .await
 }
 
 async fn server_fn_handler(
@@ -196,30 +264,20 @@ pub fn build_router(state: AppState) -> Router {
         .allow_credentials(true);
 
     let opts = state.leptos_options.clone();
-    let pool_for_ssr = state.pool.clone();
+    let pkg_dir = format!("{}/{}", opts.site_root, opts.site_pkg_dir);
 
     Router::new()
         .route("/healthz", get(routes::health::healthz))
         .route("/assets/hero-kitchen.png", get(serve_hero_kitchen))
         .route("/assets/notebook-craft.png", get(serve_notebook_craft))
         .route("/uploads/{id}", get(routes::uploads::serve_upload))
+        .nest_service("/pkg", ServeDir::new(pkg_dir))
         .route(
             "/fn/{*fn_name}",
             post(server_fn_handler).get(server_fn_handler),
         )
         .nest("/api/v1", api_v1)
-        .leptos_routes_with_context(
-            &state,
-            leptos_routes,
-            move || {
-                provide_context(pool_for_ssr.clone());
-                provide_context(Option::<CurrentUser>::None);
-            },
-            {
-                let opts = opts.clone();
-                move || shell(opts.clone())
-            },
-        )
+        .leptos_routes_with_handler(leptos_routes, get(leptos_ssr_handler))
         .fallback(leptos_axum::file_and_error_handler::<AppState, _>(shell))
         .layer(RequestBodyLimitLayer::new(12 * 1024 * 1024))
         .layer(cors)

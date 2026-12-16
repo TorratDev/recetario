@@ -5,6 +5,7 @@ use recetario_core::Difficulty;
 use crate::server_fns::{
     add_recipe_to_shopping_list_fn, create_share_link_fn, delete_recipe_fn, get_recipe_fn,
 };
+use crate::CurrentUserResource;
 
 fn difficulty_label(d: Difficulty) -> &'static str {
     match d {
@@ -38,6 +39,7 @@ fn format_scaled_qty(qty: Option<f64>, unit: &str, amount_text: &str, scale: f64
 pub fn RecipeDetailPage() -> impl IntoView {
     let params = use_params_map();
     let navigate = use_navigate();
+    let current_user = expect_context::<CurrentUserResource>().0;
     let id = move || params.read().get("id").unwrap_or_default();
 
     let recipe = Resource::new(id, |recipe_id| async move { get_recipe_fn(recipe_id).await });
@@ -280,16 +282,26 @@ pub fn RecipeDetailPage() -> impl IntoView {
                                                 }.into_any()
                                             }}
 
-                                            <button
-                                                type="button"
-                                                class="btn"
-                                                style="width:100%;"
-                                                on:click=move |_| {
-                                                    add_shop_action.dispatch((r_id_shop.clone(), current_servings()));
-                                                }
-                                            >
-                                                "Añadir a la lista de la compra"
-                                            </button>
+                                            <Suspense fallback=|| ()>
+                                                {move || match current_user.get() {
+                                                    Some(Ok(Some(_))) => {
+                                                        let r_id_shop = r_id_shop.clone();
+                                                        view! {
+                                                            <button
+                                                                type="button"
+                                                                class="btn"
+                                                                style="width:100%;"
+                                                                on:click=move |_| {
+                                                                    add_shop_action.dispatch((r_id_shop.clone(), current_servings()));
+                                                                }
+                                                            >
+                                                                "Añadir a la lista de la compra"
+                                                            </button>
+                                                        }.into_any()
+                                                    }
+                                                    _ => ().into_any(),
+                                                }}
+                                            </Suspense>
                                         </aside>
 
                                         <section class="instructions-panel">

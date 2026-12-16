@@ -42,11 +42,7 @@ pub fn RecipeFormPage() -> impl IntoView {
     let (tags_input, set_tags_input) = signal(String::new());
     let (scan_upload_id, _set_scan_upload_id) = signal(Option::<String>::None);
     let (ocr_state, _set_ocr_state) = signal(OcrState::Idle);
-    let (hydrated, _set_hydrated) = signal(false);
     let (error_msg, set_error_msg) = signal(Option::<String>::None);
-
-    #[cfg(target_arch = "wasm32")]
-    Effect::new(move |_| _set_hydrated.set(true));
 
     let (ingredients, set_ingredients) = signal(vec![IngredientRow::default()]);
     let (instructions, set_instructions) = signal(vec![InstructionRow::default()]);
@@ -158,16 +154,17 @@ pub fn RecipeFormPage() -> impl IntoView {
                 },
                 Ok(r) => {
                     let status = r.status();
-                    let parsed_msg = match r.json::<ApiErrorBody>().await {
-                        Ok(err) if !err.details.is_empty() => Some(err.details.join(" · ")),
-                        Ok(err) if !err.message.trim().is_empty() => Some(err.message),
-                        _ => None,
+                    let message = if status == 401 {
+                        "Debes iniciar sesión para procesar imágenes.".to_string()
+                    } else if status == 413 {
+                        "La imagen supera el límite de 10 MB.".to_string()
+                    } else {
+                        match r.json::<ApiErrorBody>().await {
+                            Ok(err) if !err.details.is_empty() => err.details.join(" · "),
+                            Ok(err) if !err.message.trim().is_empty() => err.message,
+                            _ => format!("Error del servicio OCR (HTTP {status})."),
+                        }
                     };
-                    let message = parsed_msg.unwrap_or_else(|| match status {
-                        401 => "Debes iniciar sesión para procesar imágenes.".to_string(),
-                        413 => "La imagen supera el límite de 10 MB.".to_string(),
-                        _ => format!("Error del servicio OCR (HTTP {status})."),
-                    });
                     _set_ocr_state.set(OcrState::Error { message });
                 }
                 Err(e) => _set_ocr_state.set(OcrState::Error {
@@ -192,7 +189,6 @@ pub fn RecipeFormPage() -> impl IntoView {
                     <div
                         class="ocr-zone"
                         id="ocr-zone"
-                        attr:data-hydrated=move || if hydrated.get() { "1" } else { "0" }
                     >
                         <h2>"Digitalizar receta manuscrita"</h2>
                         <p class="muted prose" style="margin:0 0 1rem;">
@@ -224,7 +220,6 @@ pub fn RecipeFormPage() -> impl IntoView {
                                 </div>
                             }.into_any(),
                         }}
-                        <div id="ocr-status-fallback" class="ocr-status" hidden aria-live="polite"></div>
                     </div>
 
                     <form on:submit=move |ev| {
