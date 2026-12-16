@@ -5,7 +5,7 @@ pub mod routes;
 
 use axum::body::Body;
 use axum::extract::{FromRef, State};
-use axum::http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use axum::http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, Method, Request};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post};
@@ -87,6 +87,26 @@ async fn server_fn_handler(
         req,
     )
     .await
+}
+
+async fn serve_hero_kitchen() -> impl IntoResponse {
+    (
+        [
+            (CONTENT_TYPE, "image/png"),
+            (CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        include_bytes!("../../web/assets/hero-kitchen.png").as_slice(),
+    )
+}
+
+async fn serve_notebook_craft() -> impl IntoResponse {
+    (
+        [
+            (CONTENT_TYPE, "image/png"),
+            (CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        include_bytes!("../../web/assets/notebook-craft.png").as_slice(),
+    )
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -180,6 +200,8 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/healthz", get(routes::health::healthz))
+        .route("/assets/hero-kitchen.png", get(serve_hero_kitchen))
+        .route("/assets/notebook-craft.png", get(serve_notebook_craft))
         .route("/uploads/{id}", get(routes::uploads::serve_upload))
         .route(
             "/fn/{*fn_name}",

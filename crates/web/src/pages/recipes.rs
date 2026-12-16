@@ -26,66 +26,93 @@ pub fn RecipesPage() -> impl IntoView {
         },
     );
 
+    let difficulty_options = [
+        ("all", "Todas"),
+        ("easy", "Fácil"),
+        ("medium", "Media"),
+        ("hard", "Difícil"),
+    ];
+
     view! {
-        <div class="row-actions" style="justify-content:space-between; margin-bottom:1.5rem;">
-            <h1 style="margin:0;">"Recetas"</h1>
-            <A href="/recipes/new" attr:class="btn">"+ Nueva receta"</A>
-        </div>
-
-        <div class="card" style="margin-bottom:1.5rem;">
-            <div class="row-actions">
-                <div class="field" style="flex:1; min-width:220px; margin-bottom:0;">
-                    <label for="search">"Buscar"</label>
-                    <input
-                        id="search"
-                        type="search"
-                        placeholder="Buscar por título o descripción..."
-                        prop:value=search
-                        on:input=move |ev| set_search.set(event_target_value(&ev))
-                    />
+        <div class="page-shell">
+            <div class="container">
+                <div class="page-head">
+                    <h1>"Recetas"</h1>
+                    <A href="/recipes/new" attr:class="btn">"Nueva receta"</A>
                 </div>
-                <div class="field" style="min-width:170px; margin-bottom:0;">
-                    <label for="difficulty">"Dificultad"</label>
-                    <select
-                        id="difficulty"
-                        prop:value=difficulty
-                        on:change=move |ev| set_difficulty.set(event_target_value(&ev))
-                    >
-                        <option value="all">"Todas"</option>
-                        <option value="easy">"Fácil"</option>
-                        <option value="medium">"Media"</option>
-                        <option value="hard">"Difícil"</option>
-                    </select>
-                </div>
-            </div>
-        </div>
 
-        <Suspense fallback=move || view! { <p class="muted">"Buscando recetas..."</p> }>
-            {move || {
-                recipes.get().map(|res| match res {
-                    Ok(items) if items.is_empty() => view! {
-                        <div class="card">
-                            <p class="muted">"No se encontraron recetas con ese filtro."</p>
-                        </div>
-                    }.into_any(),
-                    Ok(items) => view! {
-                        <div class="grid">
-                            {items.into_iter().map(|r| {
-                                let href = format!("/recipes/{}", r.id);
+                <div class="filter-bar">
+                    <div class="field" style="flex:1; min-width:240px; margin-bottom:0;">
+                        <label for="search">"Buscar"</label>
+                        <input
+                            id="search"
+                            type="search"
+                            placeholder="Buscar por título o descripción..."
+                            prop:value=search
+                            on:input=move |ev| set_search.set(event_target_value(&ev))
+                        />
+                    </div>
+
+                    <div class="field" style="margin-bottom:0;">
+                        <span class="text-sm" style="font-weight:600;">"Dificultad"</span>
+                        <div class="segmented-control" role="radiogroup" aria-label="Filtrar por dificultad">
+                            {difficulty_options.into_iter().map(|(val, label)| {
                                 view! {
-                                    <A href=href attr:class="card">
-                                        <span class="badge">{difficulty_label(r.difficulty)}</span>
-                                        <h3>{r.title}</h3>
-                                        <p class="muted">{r.description}</p>
-                                        <p class="muted">{format!("⏱️ {} min · 🍽️ {} raciones", r.prep_time + r.cook_time, r.servings)}</p>
-                                    </A>
+                                    <label class="segmented-option">
+                                        <input
+                                            type="radio"
+                                            name="difficulty"
+                                            value=val
+                                            checked=move || difficulty.get() == val
+                                            prop:checked=move || difficulty.get() == val
+                                            on:change=move |_| set_difficulty.set(val.to_string())
+                                        />
+                                        <span>{label}</span>
+                                    </label>
                                 }
                             }).collect_view()}
                         </div>
-                    }.into_any(),
-                    Err(e) => view! { <p class="error-text">{format!("Error: {e}")}</p> }.into_any(),
-                })
-            }}
-        </Suspense>
+                    </div>
+                </div>
+
+                <Suspense fallback=move || view! { <p class="muted">"Buscando recetas..."</p> }>
+                    {move || {
+                        recipes.get().map(|res| match res {
+                            Ok(items) if items.is_empty() => view! {
+                                <div class="surface-panel">
+                                    <p class="muted" style="margin:0;">"No se encontraron recetas con ese filtro."</p>
+                                </div>
+                            }.into_any(),
+                            Ok(items) => view! {
+                                <div class="recipe-grid">
+                                    {items.into_iter().map(|r| {
+                                        let href = format!("/recipes/{}", r.id);
+                                        let total_min = r.prep_time + r.cook_time;
+                                        let meta = if r.category.is_empty() {
+                                            difficulty_label(r.difficulty).to_string()
+                                        } else {
+                                            format!("{} · {}", difficulty_label(r.difficulty), r.category)
+                                        };
+                                        let stats = format!("{total_min} min · {} raciones", r.servings);
+                                        view! {
+                                            <A href=href attr:class="recipe-item">
+                                                {r.image_url.map(|url| view! {
+                                                    <img src=url alt=r.title.clone() class="recipe-item-thumb"/>
+                                                })}
+                                                <span class="meta-line">{meta}</span>
+                                                <h3>{r.title}</h3>
+                                                <p>{r.description}</p>
+                                                <span class="recipe-item-foot tabular">{stats}</span>
+                                            </A>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                            }.into_any(),
+                            Err(e) => view! { <p class="error-text">{format!("Error: {e}")}</p> }.into_any(),
+                        })
+                    }}
+                </Suspense>
+            </div>
+        </div>
     }
 }

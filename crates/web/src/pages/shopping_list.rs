@@ -65,94 +65,98 @@ pub fn ShoppingListPage() -> impl IntoView {
     });
 
     view! {
-        <div class="row-actions" style="justify-content:space-between; margin-bottom:1.5rem;">
-            <h1 style="margin:0;">"Lista de la compra"</h1>
-            <button
-                type="button"
-                class="btn btn-outline"
-                on:click=move |_| { clear_action.dispatch(()); }
-            >
-                "Limpiar marcados"
-            </button>
-        </div>
-
-        <div class="card" style="margin-bottom:1.5rem;">
-            <form
-                class="row-actions"
-                on:submit=move |ev| {
-                    ev.prevent_default();
-                    let n = name.get();
-                    if !n.trim().is_empty() {
-                        add_action.dispatch((n, amount_text.get()));
-                    }
-                }
-            >
-                <div class="field" style="flex:2; min-width:200px; margin-bottom:0;">
-                    <label for="item-name">"Producto"</label>
-                    <input
-                        id="item-name"
-                        type="text"
-                        placeholder="Ej. Tomates maduros"
-                        required
-                        prop:value=name
-                        on:input=move |ev| set_name.set(event_target_value(&ev))
-                    />
+        <div class="page-shell">
+            <div class="container">
+                <div class="page-head">
+                    <h1>"Lista de la compra"</h1>
+                    <button
+                        type="button"
+                        class="btn btn-outline"
+                        on:click=move |_| { clear_action.dispatch(()); }
+                    >
+                        "Limpiar marcados"
+                    </button>
                 </div>
-                <div class="field" style="flex:1; min-width:140px; margin-bottom:0;">
-                    <label for="item-amt">"Cantidad"</label>
-                    <input
-                        id="item-amt"
-                        type="text"
-                        placeholder="Ej. 500 g"
-                        prop:value=amount_text
-                        on:input=move |ev| set_amount_text.set(event_target_value(&ev))
-                    />
-                </div>
-                <button type="submit" class="btn" style="align-self:flex-end;">"Añadir"</button>
-            </form>
-            {move || feedback.get().map(|err| view! { <p class="error-text">{err}</p> })}
-        </div>
 
-        <div class="card">
-            <Suspense fallback=move || view! { <p class="muted">"Cargando lista..."</p> }>
-                {move || {
-                    items.get().map(|res| match res {
-                        Ok(list) if list.is_empty() => view! {
-                            <p class="muted">"Tu lista de la compra está vacía. Añade productos manualmente o desde cualquier receta."</p>
-                        }.into_any(),
-                        Ok(list) => view! {
-                            <div>
-                                {list.into_iter().map(|item| {
-                                    let id = item.id.clone();
-                                    let checked = item.checked;
-                                    let qty_label = match (item.quantity, item.unit.as_str(), item.amount_text.as_str()) {
-                                        (Some(q), u, _) if !u.is_empty() => format!(" ({q} {u})"),
-                                        (Some(q), _, _) => format!(" ({q})"),
-                                        (None, _, a) if !a.is_empty() => format!(" ({a})"),
-                                        _ => String::new(),
-                                    };
-                                    let cls = if checked { "check-item done" } else { "check-item" };
-                                    view! {
-                                        <label class=cls style="cursor:pointer;">
-                                            <input
-                                                type="checkbox"
-                                                prop:checked=checked
-                                                on:change=move |_| {
-                                                    toggle_action.dispatch((id.clone(), !checked));
-                                                }
-                                            />
-                                            <span>{format!("{}{}", item.name, qty_label)}</span>
-                                        </label>
-                                    }
-                                }).collect_view()}
-                            </div>
-                        }.into_any(),
-                        Err(e) => view! {
-                            <p class="muted">{format!("Inicia sesión para ver tu lista de la compra ({e}).")}</p>
-                        }.into_any(),
-                    })
-                }}
-            </Suspense>
+                <div class="surface-panel">
+                    <form
+                        class="row-actions"
+                        on:submit=move |ev| {
+                            ev.prevent_default();
+                            let n = name.get();
+                            if !n.trim().is_empty() {
+                                add_action.dispatch((n, amount_text.get()));
+                            }
+                        }
+                    >
+                        <div class="field" style="flex:2; min-width:200px; margin-bottom:0;">
+                            <label for="item-name">"Producto"</label>
+                            <input
+                                id="item-name"
+                                type="text"
+                                placeholder="Ej. Tomates maduros"
+                                required
+                                prop:value=name
+                                on:input=move |ev| set_name.set(event_target_value(&ev))
+                            />
+                        </div>
+                        <div class="field" style="flex:1; min-width:140px; margin-bottom:0;">
+                            <label for="item-amt">"Cantidad"</label>
+                            <input
+                                id="item-amt"
+                                type="text"
+                                placeholder="Ej. 500 g"
+                                prop:value=amount_text
+                                on:input=move |ev| set_amount_text.set(event_target_value(&ev))
+                            />
+                        </div>
+                        <button type="submit" class="btn" style="align-self:flex-end;">"Añadir"</button>
+                    </form>
+                    {move || feedback.get().map(|err| view! { <p class="error-text" style="margin:0.75rem 0 0;">{err}</p> })}
+                </div>
+
+                <div class="checklist">
+                    <Suspense fallback=move || view! { <p class="muted">"Cargando lista..."</p> }>
+                        {move || {
+                            items.get().map(|res| match res {
+                                Ok(list) if list.is_empty() => view! {
+                                    <p class="muted" style="padding:1rem 0;">"Tu lista de la compra está vacía. Añade productos manualmente o desde cualquier receta."</p>
+                                }.into_any(),
+                                Ok(list) => view! {
+                                    <div>
+                                        {list.into_iter().map(|item| {
+                                            let id = item.id.clone();
+                                            let checked = item.checked;
+                                            let qty_label = match (item.quantity, item.unit.as_str(), item.amount_text.as_str()) {
+                                                (Some(q), u, _) if !u.is_empty() => format!(" ({q} {u})"),
+                                                (Some(q), _, _) => format!(" ({q})"),
+                                                (None, _, a) if !a.is_empty() => format!(" ({a})"),
+                                                _ => String::new(),
+                                            };
+                                            let cls = if checked { "check-item done" } else { "check-item" };
+                                            view! {
+                                                <label class=cls>
+                                                    <input
+                                                        type="checkbox"
+                                                        prop:checked=checked
+                                                        on:change=move |_| {
+                                                            toggle_action.dispatch((id.clone(), !checked));
+                                                        }
+                                                    />
+                                                    <span class="tabular">{format!("{}{}", item.name, qty_label)}</span>
+                                                </label>
+                                            }
+                                        }).collect_view()}
+                                    </div>
+                                }.into_any(),
+                                Err(e) => view! {
+                                    <p class="muted" style="padding:1rem 0;">{format!("Inicia sesión para ver tu lista de la compra ({e}).")}</p>
+                                }.into_any(),
+                            })
+                        }}
+                    </Suspense>
+                </div>
+            </div>
         </div>
     }
 }
