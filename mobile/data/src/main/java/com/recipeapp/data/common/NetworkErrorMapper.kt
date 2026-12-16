@@ -5,6 +5,7 @@ import com.recipeapp.domain.common.UiResult
 import com.recipeapp.network.dto.ErrorResponseDto
 import retrofit2.HttpException
 import java.io.IOException
+import java.net.SocketTimeoutException
 
 fun Throwable.toUiError(gson: Gson): UiResult.Error {
     if (this is HttpException) {
@@ -20,6 +21,9 @@ fun Throwable.toUiError(gson: Gson): UiResult.Error {
             message = msg,
             isUnauthorized = code() == 401
         )
+    }
+    if (this is SocketTimeoutException) {
+        return UiResult.Error(message = "Tiempo de espera agotado al procesar la solicitud")
     }
     if (this is IOException) {
         return UiResult.Error(message = "Error de red, comprueba tu conexión")

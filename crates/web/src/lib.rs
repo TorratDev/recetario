@@ -854,6 +854,57 @@ p, li {
   margin-bottom: 0.35rem;
 }
 
+.ocr-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin-top: 0.9rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  border: 1px solid var(--border);
+}
+
+.ocr-status[hidden] {
+  display: none;
+}
+
+.ocr-status--processing {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.ocr-status--success {
+  background: #ECFDF3;
+  border-color: #ABEFC6;
+  color: var(--success);
+}
+
+.ocr-status--error {
+  background: #FEF3F2;
+  border-color: #FECDCA;
+  color: var(--danger);
+}
+
+.ocr-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: ocr-spin 0.75s linear infinite;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+@keyframes ocr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .form-section {
   padding-top: 1.5rem;
   margin-top: 1.5rem;
@@ -1028,6 +1079,9 @@ p, li {
   .segmented-option span {
     transition: none;
   }
+  .ocr-spinner {
+    animation: none;
+  }
 }
 "#;
 
@@ -1053,6 +1107,105 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <App/>
                 <script>
                     "(function(){var u=function(){var h=document.querySelector('header.site-header');if(h){h.classList.toggle('is-scrolled',window.scrollY>24);}};window.addEventListener('scroll',u,{passive:true});u();})();"
+                </script>
+                <script>
+                    r#"(function(){
+                        document.addEventListener('change', async function(ev) {
+                            var input = ev.target;
+                            if (!input || input.id !== 'ocr-file-input') return;
+                            var zone = document.getElementById('ocr-zone');
+                            if (zone && zone.dataset.hydrated === '1') return;
+                            var statusEl = document.getElementById('ocr-status-fallback');
+                            if (!statusEl) return;
+
+                            var file = input.files && input.files[0];
+                            if (!file) return;
+
+                            function setStatus(kind, text, showSpinner) {
+                                statusEl.hidden = false;
+                                statusEl.className = 'ocr-status ocr-status--' + kind;
+                                statusEl.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+                                statusEl.textContent = '';
+                                if (showSpinner) {
+                                    var sp = document.createElement('span');
+                                    sp.className = 'ocr-spinner';
+                                    sp.setAttribute('aria-hidden', 'true');
+                                    statusEl.appendChild(sp);
+                                }
+                                var span = document.createElement('span');
+                                span.textContent = text;
+                                statusEl.appendChild(span);
+                            }
+
+                            if (file.size === 0) {
+                                setStatus('error', 'La imagen seleccionada está vacía.', false);
+                                input.value = '';
+                                return;
+                            }
+
+                            input.disabled = true;
+                            setStatus('processing', 'Procesando «' + file.name + '» con Ollama local...', true);
+
+                            try {
+                                var formData = new FormData();
+                                formData.append('file', file);
+                                var resp = await fetch('/api/v1/recipes/ocr', {
+                                    method: 'POST',
+                                    body: formData,
+                                    credentials: 'same-origin'
+                                });
+
+                                if (resp.ok) {
+                                    var data = await resp.json();
+                                    var d = data && data.draft ? data.draft : {};
+                                    var setVal = function(id, val) {
+                                        var el = document.getElementById(id);
+                                        if (el && val !== undefined && val !== null) el.value = String(val);
+                                    };
+                                    setVal('title', d.title);
+                                    setVal('description', d.description);
+                                    setVal('prep_time', d.prep_time);
+                                    setVal('cook_time', d.cook_time);
+                                    setVal('servings', Math.max(1, Number(d.servings || 1)));
+                                    setVal('diff', d.difficulty);
+                                    setVal('category', d.category);
+                                    setVal('cuisine', d.cuisine);
+                                    if (Array.isArray(d.tags)) setVal('tags', d.tags.join(', '));
+                                    var ingCount = Array.isArray(d.ingredients) ? d.ingredients.length : 0;
+                                    var stepCount = Array.isArray(d.instructions) ? d.instructions.length : 0;
+                                    var titleText = d.title ? '«' + d.title + '» ' : '';
+                                    setStatus('success', 'Imagen procesada ' + titleText + '(' + ingCount + ' ingredientes, ' + stepCount + ' pasos). Revisa los datos y pulsa Guardar receta.', false);
+                                } else {
+                                    var errMsg = '';
+                                    try {
+                                        var errJson = await resp.json();
+                                        if (errJson) {
+                                            if (Array.isArray(errJson.details) && errJson.details.length > 0) {
+                                                errMsg = errJson.details.join(' · ');
+                                            } else if (errJson.message) {
+                                                errMsg = errJson.message;
+                                            }
+                                        }
+                                    } catch (_) {}
+                                    if (!errMsg) {
+                                        if (resp.status === 401) {
+                                            errMsg = 'Debes iniciar sesión para procesar imágenes.';
+                                        } else if (resp.status === 413) {
+                                            errMsg = 'La imagen supera el límite de 10 MB.';
+                                        } else {
+                                            errMsg = 'Error del servicio OCR (HTTP ' + resp.status + ').';
+                                        }
+                                    }
+                                    setStatus('error', errMsg, false);
+                                }
+                            } catch (e) {
+                                setStatus('error', 'Error de red al procesar la imagen: ' + (e && e.message ? e.message : e), false);
+                            } finally {
+                                input.disabled = false;
+                                input.value = '';
+                            }
+                        });
+                    })();"#
                 </script>
             </body>
         </html>
