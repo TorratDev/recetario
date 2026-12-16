@@ -1,6 +1,11 @@
 package com.recipeapp.presentation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -9,6 +14,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.recipeapp.presentation.auth.LoginScreen
 import com.recipeapp.presentation.auth.RegisterScreen
+import com.recipeapp.presentation.auth.SessionViewModel
 import com.recipeapp.presentation.recipes.RecipeCreateScreen
 import com.recipeapp.presentation.recipes.RecipeDetailScreen
 import com.recipeapp.presentation.recipes.RecipeListScreen
@@ -26,8 +32,28 @@ object Routes {
 }
 
 @Composable
-fun RecipeNavigation(navController: NavHostController = rememberNavController()) {
-    NavHost(navController = navController, startDestination = Routes.LOGIN) {
+fun RecipeNavigation(
+    navController: NavHostController = rememberNavController(),
+    sessionViewModel: SessionViewModel = hiltViewModel()
+) {
+    val session by sessionViewModel.session.collectAsState()
+    val startDestination = remember {
+        if (sessionViewModel.hasActiveSession) Routes.RECIPES else Routes.LOGIN
+    }
+
+    LaunchedEffect(session) {
+        if (session == null) {
+            val currentRoute = navController.currentBackStackEntry?.destination?.route
+            if (currentRoute != null && currentRoute != Routes.LOGIN && currentRoute != Routes.REGISTER) {
+                navController.navigate(Routes.LOGIN) {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
+    NavHost(navController = navController, startDestination = startDestination) {
         composable(Routes.LOGIN) {
             LoginScreen(
                 onLoggedIn = {
@@ -52,7 +78,8 @@ fun RecipeNavigation(navController: NavHostController = rememberNavController())
             RecipeListScreen(
                 onOpenRecipe = { id -> navController.navigate(Routes.recipeDetail(id)) },
                 onCreateRecipe = { navController.navigate(Routes.RECIPE_CREATE) },
-                onOpenShoppingList = { navController.navigate(Routes.SHOPPING_LIST) }
+                onOpenShoppingList = { navController.navigate(Routes.SHOPPING_LIST) },
+                onLogout = sessionViewModel::logout
             )
         }
         composable(Routes.RECIPE_CREATE) {

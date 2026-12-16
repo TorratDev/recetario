@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +39,7 @@ fun RecipeListScreen(
     onOpenRecipe: (String) -> Unit,
     onCreateRecipe: () -> Unit,
     onOpenShoppingList: () -> Unit,
+    onLogout: () -> Unit,
     viewModel: RecipeListViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -51,6 +53,12 @@ fun RecipeListScreen(
                         Icon(
                             Icons.Filled.ShoppingCart,
                             contentDescription = "Lista de la compra"
+                        )
+                    }
+                    IconButton(onClick = onLogout) {
+                        Icon(
+                            Icons.Filled.ExitToApp,
+                            contentDescription = "Cerrar sesión"
                         )
                     }
                 }

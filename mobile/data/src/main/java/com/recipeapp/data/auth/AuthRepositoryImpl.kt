@@ -14,8 +14,7 @@ import com.recipeapp.network.dto.LoginRequestDto
 import com.recipeapp.network.dto.RefreshRequestDto
 import com.recipeapp.network.dto.RegisterRequestDto
 import com.recipeapp.network.dto.UserDto
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,7 +25,7 @@ class AuthRepositoryImpl @Inject constructor(
     private val gson: Gson
 ) : AuthRepository {
 
-    override val session: Flow<AuthSession?> = tokenStore.session.map { it }
+    override val session: StateFlow<AuthSession?> = tokenStore.session
 
     override suspend fun login(credentials: LoginCredentials): UiResult<AuthSession> =
         runCatching {
