@@ -28,7 +28,7 @@ enum OcrState {
 }
 
 #[component]
-pub fn RecipeFormPage() -> impl IntoView {
+pub fn RecipeFormPage() -> AnyView {
     let navigate = use_navigate();
 
     let (title, set_title) = signal(String::new());
@@ -479,4 +479,5 @@ pub fn RecipeFormPage() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }

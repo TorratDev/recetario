@@ -14,7 +14,7 @@ fn difficulty_label(d: Difficulty) -> &'static str {
 }
 
 #[component]
-pub fn HomePage() -> impl IntoView {
+pub fn HomePage() -> AnyView {
     let recent = Resource::new(|| (), |_| list_recipes_fn(None, None));
     let current_user = expect_context::<CurrentUserResource>().0;
 
@@ -172,4 +172,5 @@ pub fn HomePage() -> impl IntoView {
             </div>
         </section>
     }
+    .into_any()
 }
