@@ -1133,7 +1133,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 }
 
 #[component]
-fn SiteHeader() -> impl IntoView {
+fn SiteHeader() -> AnyView {
     let location = use_location();
     let current_user = expect_context::<CurrentUserResource>().0;
     let header_class = move || {
@@ -1188,6 +1188,7 @@ fn SiteHeader() -> impl IntoView {
             </div>
         </header>
     }
+    .into_any()
 }
 
 #[component]

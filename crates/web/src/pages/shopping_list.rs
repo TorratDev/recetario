@@ -7,7 +7,7 @@ use crate::server_fns::{
 };
 
 #[component]
-pub fn ShoppingListPage() -> impl IntoView {
+pub fn ShoppingListPage() -> AnyView {
     let (name, set_name) = signal(String::new());
     let (amount_text, set_amount_text) = signal(String::new());
     let (refresh_tick, set_refresh_tick) = signal(0_u32);
@@ -159,4 +159,5 @@ pub fn ShoppingListPage() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }

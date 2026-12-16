@@ -43,7 +43,7 @@ fn next_redirect_target() -> String {
 }
 
 #[component]
-pub fn LoginPage() -> impl IntoView {
+pub fn LoginPage() -> AnyView {
     let (email, set_email) = signal(String::new());
     let (password, set_password) = signal(String::new());
     let (submitting, _set_submitting) = signal(false);
@@ -137,10 +137,11 @@ pub fn LoginPage() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }
 
 #[component]
-pub fn RegisterPage() -> impl IntoView {
+pub fn RegisterPage() -> AnyView {
     let (email, set_email) = signal(String::new());
     let (username, set_username) = signal(String::new());
     let (password, set_password) = signal(String::new());
@@ -257,4 +258,5 @@ pub fn RegisterPage() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }

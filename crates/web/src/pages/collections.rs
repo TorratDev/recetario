@@ -4,7 +4,7 @@ use recetario_core::CreateCollectionRequest;
 use crate::server_fns::{create_collection_fn, list_collections_fn};
 
 #[component]
-pub fn CollectionsPage() -> impl IntoView {
+pub fn CollectionsPage() -> AnyView {
     let (name, set_name) = signal(String::new());
     let (description, set_description) = signal(String::new());
     let (is_public, set_is_public) = signal(false);
@@ -121,4 +121,5 @@ pub fn CollectionsPage() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }

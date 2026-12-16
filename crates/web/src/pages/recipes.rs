@@ -14,7 +14,7 @@ fn difficulty_label(d: Difficulty) -> &'static str {
 }
 
 #[component]
-pub fn RecipesPage() -> impl IntoView {
+pub fn RecipesPage() -> AnyView {
     let (search, set_search) = signal(String::new());
     let (difficulty, set_difficulty) = signal(String::from("all"));
     let current_user = expect_context::<CurrentUserResource>().0;
@@ -124,4 +124,5 @@ pub fn RecipesPage() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }

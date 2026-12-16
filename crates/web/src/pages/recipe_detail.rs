@@ -36,7 +36,7 @@ fn format_scaled_qty(qty: Option<f64>, unit: &str, amount_text: &str, scale: f64
 }
 
 #[component]
-pub fn RecipeDetailPage() -> impl IntoView {
+pub fn RecipeDetailPage() -> AnyView {
     let params = use_params_map();
     let navigate = use_navigate();
     let current_user = expect_context::<CurrentUserResource>().0;
@@ -337,4 +337,5 @@ pub fn RecipeDetailPage() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }
