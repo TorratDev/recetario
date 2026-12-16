@@ -2,7 +2,7 @@ mod cache;
 mod state;
 mod ui;
 
-use gpui::{px, size, App, AppContext, Bounds, WindowBounds, WindowOptions};
+use gpui::{px, size, App, AppContext, Bounds, TaskExt, WindowBounds, WindowOptions};
 use ui::RecetarioDesktopApp;
 
 fn main() {
