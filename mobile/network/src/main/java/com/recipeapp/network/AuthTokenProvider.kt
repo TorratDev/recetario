@@ -7,4 +7,7 @@ package com.recipeapp.network
  */
 interface AuthTokenProvider {
     fun currentToken(): String?
+    fun currentRefreshToken(): String?
+    fun updateTokens(accessToken: String, refreshToken: String, expiresIn: Long)
+    fun clear()
 }

@@ -36,6 +36,8 @@ class TokenStore @Inject constructor(
 
     override fun currentToken(): String? = _session.value?.accessToken
 
+    override fun currentRefreshToken(): String? = _session.value?.refreshToken
+
     override fun save(authSession: AuthSession) {
         prefs.edit().putString(KEY_SESSION, gson.toJson(authSession)).apply()
         _session.value = authSession
