@@ -8,6 +8,7 @@ use leptos_router::{
     hooks::use_location,
     path,
 };
+use recetario_core::UserPublic;
 
 use pages::{
     auth::{LoginPage, RegisterPage},
@@ -18,6 +19,10 @@ use pages::{
     recipes::RecipesPage,
     shopping_list::ShoppingListPage,
 };
+use server_fns::get_current_user;
+
+#[derive(Clone, Copy)]
+pub struct CurrentUserResource(pub Resource<Result<Option<UserPublic>, ServerFnError>>);
 
 const APP_CSS: &str = r#"
 :root {
@@ -202,11 +207,25 @@ p, li {
   padding: 0.45rem 0.95rem;
   border-radius: 999px;
   border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
   font-size: var(--text-sm);
   font-weight: 600;
+  cursor: pointer;
   transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
               border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
               color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-user {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.site-header--hero .nav-user {
+  color: rgba(244, 246, 241, 0.85);
 }
 
 .nav-auth:hover {
@@ -1108,105 +1127,6 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <script>
                     "(function(){var u=function(){var h=document.querySelector('header.site-header');if(h){h.classList.toggle('is-scrolled',window.scrollY>24);}};window.addEventListener('scroll',u,{passive:true});u();})();"
                 </script>
-                <script>
-                    r#"(function(){
-                        document.addEventListener('change', async function(ev) {
-                            var input = ev.target;
-                            if (!input || input.id !== 'ocr-file-input') return;
-                            var zone = document.getElementById('ocr-zone');
-                            if (zone && zone.dataset.hydrated === '1') return;
-                            var statusEl = document.getElementById('ocr-status-fallback');
-                            if (!statusEl) return;
-
-                            var file = input.files && input.files[0];
-                            if (!file) return;
-
-                            function setStatus(kind, text, showSpinner) {
-                                statusEl.hidden = false;
-                                statusEl.className = 'ocr-status ocr-status--' + kind;
-                                statusEl.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-                                statusEl.textContent = '';
-                                if (showSpinner) {
-                                    var sp = document.createElement('span');
-                                    sp.className = 'ocr-spinner';
-                                    sp.setAttribute('aria-hidden', 'true');
-                                    statusEl.appendChild(sp);
-                                }
-                                var span = document.createElement('span');
-                                span.textContent = text;
-                                statusEl.appendChild(span);
-                            }
-
-                            if (file.size === 0) {
-                                setStatus('error', 'La imagen seleccionada está vacía.', false);
-                                input.value = '';
-                                return;
-                            }
-
-                            input.disabled = true;
-                            setStatus('processing', 'Procesando «' + file.name + '» con Ollama local...', true);
-
-                            try {
-                                var formData = new FormData();
-                                formData.append('file', file);
-                                var resp = await fetch('/api/v1/recipes/ocr', {
-                                    method: 'POST',
-                                    body: formData,
-                                    credentials: 'same-origin'
-                                });
-
-                                if (resp.ok) {
-                                    var data = await resp.json();
-                                    var d = data && data.draft ? data.draft : {};
-                                    var setVal = function(id, val) {
-                                        var el = document.getElementById(id);
-                                        if (el && val !== undefined && val !== null) el.value = String(val);
-                                    };
-                                    setVal('title', d.title);
-                                    setVal('description', d.description);
-                                    setVal('prep_time', d.prep_time);
-                                    setVal('cook_time', d.cook_time);
-                                    setVal('servings', Math.max(1, Number(d.servings || 1)));
-                                    setVal('diff', d.difficulty);
-                                    setVal('category', d.category);
-                                    setVal('cuisine', d.cuisine);
-                                    if (Array.isArray(d.tags)) setVal('tags', d.tags.join(', '));
-                                    var ingCount = Array.isArray(d.ingredients) ? d.ingredients.length : 0;
-                                    var stepCount = Array.isArray(d.instructions) ? d.instructions.length : 0;
-                                    var titleText = d.title ? '«' + d.title + '» ' : '';
-                                    setStatus('success', 'Imagen procesada ' + titleText + '(' + ingCount + ' ingredientes, ' + stepCount + ' pasos). Revisa los datos y pulsa Guardar receta.', false);
-                                } else {
-                                    var errMsg = '';
-                                    try {
-                                        var errJson = await resp.json();
-                                        if (errJson) {
-                                            if (Array.isArray(errJson.details) && errJson.details.length > 0) {
-                                                errMsg = errJson.details.join(' · ');
-                                            } else if (errJson.message) {
-                                                errMsg = errJson.message;
-                                            }
-                                        }
-                                    } catch (_) {}
-                                    if (!errMsg) {
-                                        if (resp.status === 401) {
-                                            errMsg = 'Debes iniciar sesión para procesar imágenes.';
-                                        } else if (resp.status === 413) {
-                                            errMsg = 'La imagen supera el límite de 10 MB.';
-                                        } else {
-                                            errMsg = 'Error del servicio OCR (HTTP ' + resp.status + ').';
-                                        }
-                                    }
-                                    setStatus('error', errMsg, false);
-                                }
-                            } catch (e) {
-                                setStatus('error', 'Error de red al procesar la imagen: ' + (e && e.message ? e.message : e), false);
-                            } finally {
-                                input.disabled = false;
-                                input.value = '';
-                            }
-                        });
-                    })();"#
-                </script>
             </body>
         </html>
     }
@@ -1215,11 +1135,25 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 #[component]
 fn SiteHeader() -> impl IntoView {
     let location = use_location();
+    let current_user = expect_context::<CurrentUserResource>().0;
     let header_class = move || {
         if location.pathname.get() == "/" {
             "site-header site-header--hero"
         } else {
             "site-header"
+        }
+    };
+
+    let on_logout = move |_| {
+        #[cfg(target_arch = "wasm32")]
+        {
+            use gloo_net::http::Request;
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = Request::post("/api/v1/auth/logout").send().await;
+                if let Some(win) = web_sys::window() {
+                    let _ = win.location().set_href("/");
+                }
+            });
         }
     };
 
@@ -1229,10 +1163,27 @@ fn SiteHeader() -> impl IntoView {
                 <A href="/" attr:class="brand">"Recetario"</A>
                 <nav class="nav-links" aria-label="Navegación principal">
                     <A href="/recipes">"Recetas"</A>
-                    <A href="/shopping-list">"Lista de la compra"</A>
-                    <A href="/collections">"Colecciones"</A>
-                    <A href="/recipes/new">"Nueva receta"</A>
-                    <A href="/login" attr:class="nav-auth">"Iniciar sesión"</A>
+                    <Suspense fallback=move || view! { <A href="/login" attr:class="nav-auth">"Iniciar sesión"</A> }>
+                        {move || match current_user.get() {
+                            Some(Ok(Some(user))) => view! {
+                                <A href="/shopping-list">"Lista de la compra"</A>
+                                <A href="/collections">"Colecciones"</A>
+                                <A href="/recipes/new">"Nueva receta"</A>
+                                <span class="nav-user">{format!("@{}", user.username)}</span>
+                                <button
+                                    id="nav-logout-btn"
+                                    type="button"
+                                    class="nav-auth"
+                                    on:click=on_logout
+                                >
+                                    "Cerrar sesión"
+                                </button>
+                            }.into_any(),
+                            _ => view! {
+                                <A href="/login" attr:class="nav-auth">"Iniciar sesión"</A>
+                            }.into_any(),
+                        }}
+                    </Suspense>
                 </nav>
             </div>
         </header>
@@ -1242,6 +1193,8 @@ fn SiteHeader() -> impl IntoView {
 #[component]
 pub fn App() -> impl IntoView {
     provide_meta_context();
+    let current_user = Resource::new(|| (), |_| get_current_user());
+    provide_context(CurrentUserResource(current_user));
 
     view! {
         <Title text="Recetario | Cocina del hogar"/>
@@ -1273,8 +1226,15 @@ pub fn App() -> impl IntoView {
                     <span class="brand" style="font-size:1.15rem;">"Recetario"</span>
                     <div class="nav-links">
                         <A href="/recipes">"Recetas"</A>
-                        <A href="/shopping-list">"Lista de la compra"</A>
-                        <A href="/collections">"Colecciones"</A>
+                        <Suspense fallback=|| ()>
+                            {move || match current_user.get() {
+                                Some(Ok(Some(_))) => view! {
+                                    <A href="/shopping-list">"Lista de la compra"</A>
+                                    <A href="/collections">"Colecciones"</A>
+                                }.into_any(),
+                                _ => ().into_any(),
+                            }}
+                        </Suspense>
                     </div>
                     <span>"Recetario · Cocina del hogar"</span>
                 </div>

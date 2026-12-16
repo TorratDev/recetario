@@ -3,6 +3,7 @@ use leptos_router::components::A;
 use recetario_core::Difficulty;
 
 use crate::server_fns::list_recipes_fn;
+use crate::CurrentUserResource;
 
 fn difficulty_label(d: Difficulty) -> &'static str {
     match d {
@@ -15,6 +16,7 @@ fn difficulty_label(d: Difficulty) -> &'static str {
 #[component]
 pub fn HomePage() -> impl IntoView {
     let recent = Resource::new(|| (), |_| list_recipes_fn(None, None));
+    let current_user = expect_context::<CurrentUserResource>().0;
 
     view! {
         <section class="hero-stage">
@@ -50,7 +52,14 @@ pub fn HomePage() -> impl IntoView {
                                     <p class="muted prose" style="margin:0 0 1.25rem;">
                                         "Todavía no hay recetas guardadas. Crea la primera o digitaliza una nota escrita a mano."
                                     </p>
-                                    <A href="/recipes/new" attr:class="btn">"Crear primera receta"</A>
+                                    <Suspense fallback=|| ()>
+                                        {move || match current_user.get() {
+                                            Some(Ok(Some(_))) => view! {
+                                                <A href="/recipes/new" attr:class="btn">"Crear primera receta"</A>
+                                            }.into_any(),
+                                            _ => ().into_any(),
+                                        }}
+                                    </Suspense>
                                 </div>
                             }.into_any(),
                             Ok(items) => {
@@ -146,7 +155,14 @@ pub fn HomePage() -> impl IntoView {
                             <p>"Activa el modo cocina para leer cada instrucción en formato amplio mientras preparas el plato."</p>
                         </div>
                     </div>
-                    <A href="/recipes/new" attr:class="btn btn-bright">"Añadir una receta"</A>
+                    <Suspense fallback=|| ()>
+                        {move || match current_user.get() {
+                            Some(Ok(Some(_))) => view! {
+                                <A href="/recipes/new" attr:class="btn btn-bright">"Añadir una receta"</A>
+                            }.into_any(),
+                            _ => ().into_any(),
+                        }}
+                    </Suspense>
                 </div>
                 <img
                     src="/assets/notebook-craft.png"

@@ -43,6 +43,7 @@ impl RegisterRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginRequest {
+    #[serde(alias = "username", alias = "identifier")]
     pub email: String,
     pub password: String,
 }
@@ -51,7 +52,7 @@ impl LoginRequest {
     pub fn validate(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
         if self.email.trim().is_empty() {
-            errors.push("Email is required".to_string());
+            errors.push("Email or username is required".to_string());
         }
         if self.password.is_empty() {
             errors.push("Password is required".to_string());

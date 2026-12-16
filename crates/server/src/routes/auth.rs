@@ -138,17 +138,18 @@ pub async fn login(
 
     let row = sqlx::query(
         "SELECT id, email, username, first_name, last_name, password_hash, avatar_url, is_admin, created_at
-         FROM users WHERE email = ?",
+         FROM users WHERE email = ? OR username = ?",
     )
+    .bind(&req.email)
     .bind(&req.email)
     .fetch_optional(&state.pool)
     .await?
-    .ok_or_else(|| AppError::Unauthorized("Invalid email or password".to_string()))?;
+    .ok_or_else(|| AppError::Unauthorized("Credenciales inválidas".to_string()))?;
 
     let password_hash: String = row.try_get("password_hash")?;
     if !verify_password(&req.password, &password_hash) {
         return Err(AppError::Unauthorized(
-            "Invalid email or password".to_string(),
+            "Credenciales inválidas".to_string(),
         ));
     }
 
@@ -252,6 +253,6 @@ pub async fn logout(
             .await?;
     }
 
-    let cleared = jar.remove(Cookie::from(AUTH_COOKIE_NAME));
+    let cleared = jar.remove(Cookie::build((AUTH_COOKIE_NAME, "")).path("/").build());
     Ok((StatusCode::NO_CONTENT, cleared))
 }
