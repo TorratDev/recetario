@@ -1,25 +1,18 @@
 package com.recipeapp.domain.model
 
-/**
- * Domain models mirroring the real backend contract (backend/internal/models,
- * backend/api/openapi.yaml) — string/UUID ids, flat [tags], a separate ordered
- * [instructions] list, and RFC3339 timestamps kept as String (the backend
- * serializes Go time.Time as RFC3339; parsing to a richer date type is left to
- * the presentation layer if/when needed, so no kotlinx-datetime dependency is
- * required here).
- */
-
 data class User(
     val id: String,
     val email: String,
     val username: String,
     val firstName: String,
     val lastName: String,
-    val avatarUrl: String? = null
+    val avatarUrl: String? = null,
+    val isAdmin: Boolean = false
 )
 
 data class AuthSession(
-    val token: String,
+    val accessToken: String,
+    val refreshToken: String,
     val user: User,
     val expiresIn: Long
 )
@@ -40,10 +33,11 @@ data class RegisterDetails(
 data class RecipeIngredient(
     val id: String,
     val name: String,
-    val amount: String,
-    val unit: String,
-    val notes: String,
-    val position: Int
+    val quantity: Double? = null,
+    val unit: String = "",
+    val amountText: String = "",
+    val notes: String = "",
+    val position: Int = 0
 )
 
 data class RecipeInstruction(
@@ -67,6 +61,8 @@ data class Recipe(
     val category: String,
     val cuisine: String,
     val imageUrl: String?,
+    val shareToken: String? = null,
+    val sourceScanUploadId: String? = null,
     val ingredients: List<RecipeIngredient> = emptyList(),
     val instructions: List<RecipeInstruction> = emptyList(),
     val tags: List<String> = emptyList(),
@@ -74,14 +70,15 @@ data class Recipe(
     val updatedAt: String
 )
 
-/** Narrower shape returned by the recipe list endpoint (GET /recipes/). */
 data class RecipeSummary(
     val id: String,
     val userId: String,
     val isOwner: Boolean,
     val title: String,
     val description: String,
-    val cookTime: Int,
+    val prepTime: Int = 0,
+    val cookTime: Int = 0,
+    val servings: Int = 1,
     val difficulty: String,
     val category: String,
     val cuisine: String,
@@ -89,14 +86,51 @@ data class RecipeSummary(
     val createdAt: String
 )
 
+data class NewIngredient(
+    val name: String,
+    val quantity: Double? = null,
+    val unit: String = "",
+    val amountText: String = "",
+    val notes: String? = null
+)
+
+data class NewInstruction(
+    val text: String,
+    val durationMinutes: Int? = null,
+    val temperature: Int? = null
+)
+
 data class NewRecipe(
     val title: String,
     val description: String,
     val prepTime: Int = 0,
     val cookTime: Int = 0,
-    val servings: Int = 0,
-    val difficulty: String = "",
+    val servings: Int = 1,
+    val difficulty: String = "medium",
     val category: String = "",
     val cuisine: String = "",
-    val imageUrl: String = ""
+    val imageUrl: String? = null,
+    val sourceScanUploadId: String? = null,
+    val ingredients: List<NewIngredient> = emptyList(),
+    val instructions: List<NewInstruction> = emptyList(),
+    val tags: List<String> = emptyList()
+)
+
+data class OcrRecipeDraft(
+    val draft: NewRecipe,
+    val sourceScanUploadId: String,
+    val scanUrl: String
+)
+
+data class ShoppingListItem(
+    val id: String,
+    val userId: String,
+    val recipeId: String? = null,
+    val name: String,
+    val quantity: Double? = null,
+    val unit: String = "",
+    val amountText: String = "",
+    val checked: Boolean = false,
+    val position: Int = 0,
+    val createdAt: String = ""
 )

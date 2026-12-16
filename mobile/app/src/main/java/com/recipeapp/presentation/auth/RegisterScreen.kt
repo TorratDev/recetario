@@ -39,37 +39,37 @@ fun RegisterScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(text = "Create account", style = MaterialTheme.typography.headlineMedium)
+        Text(text = "Crear cuenta", style = MaterialTheme.typography.headlineMedium)
 
         OutlinedTextField(
             value = state.email,
             onValueChange = viewModel::onEmailChange,
-            label = { Text("Email") },
+            label = { Text("Correo electrónico") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = state.username,
             onValueChange = viewModel::onUsernameChange,
-            label = { Text("Username") },
+            label = { Text("Nombre de usuario") },
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = state.firstName,
             onValueChange = viewModel::onFirstNameChange,
-            label = { Text("First name") },
+            label = { Text("Nombre") },
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = state.lastName,
             onValueChange = viewModel::onLastNameChange,
-            label = { Text("Last name") },
+            label = { Text("Apellidos") },
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = state.password,
             onValueChange = viewModel::onPasswordChange,
-            label = { Text("Password") },
+            label = { Text("Contraseña (mín. 8 caracteres)") },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth()
@@ -88,12 +88,12 @@ fun RegisterScreen(
             if (state.isLoading) {
                 CircularProgressIndicator(modifier = Modifier.padding(2.dp))
             } else {
-                Text("Register")
+                Text("Registrarse")
             }
         }
 
         TextButton(onClick = onNavigateToLogin, modifier = Modifier.fillMaxWidth()) {
-            Text("Already have an account? Log in")
+            Text("¿Ya tienes cuenta? Inicia sesión")
         }
     }
 }

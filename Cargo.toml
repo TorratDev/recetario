@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/client",
+    "crates/web",
+    "crates/server",
+    "crates/desktop",
+]
+default-members = [
+    "crates/core",
+    "crates/client",
+    "crates/web",
+    "crates/server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+recetario-core = { path = "crates/core" }
+recetario-client = { path = "crates/client" }
+recetario-web = { path = "crates/web" }
+
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "limit", "fs", "set-header"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate", "chrono", "uuid"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+argon2 = "0.5"
+jsonwebtoken = "9"
+sha2 = "0.10"
+hex = "0.4"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+leptos = "0.8"
+leptos_axum = "0.8"
+leptos_router = "0.8"
+leptos_meta = "0.8"
+wasm-bindgen = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+axum-extra = { version = "0.10", features = ["cookie"] }
+gpui = "0.3"
+gpui_platform = "0.3"

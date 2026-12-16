@@ -1,17 +1,27 @@
 package com.recipeapp.network.api
 
+import com.recipeapp.network.dto.AddRecipeToShoppingListRequestDto
+import com.recipeapp.network.dto.AddShoppingItemRequestDto
 import com.recipeapp.network.dto.AuthResponseDto
 import com.recipeapp.network.dto.CreateRecipeRequestDto
 import com.recipeapp.network.dto.LoginRequestDto
+import com.recipeapp.network.dto.OcrRecipeDraftResponseDto
+import com.recipeapp.network.dto.PaginatedDto
 import com.recipeapp.network.dto.RecipeDto
 import com.recipeapp.network.dto.RecipeSummaryDto
-import com.recipeapp.network.dto.RefreshResponseDto
+import com.recipeapp.network.dto.RefreshRequestDto
 import com.recipeapp.network.dto.RegisterRequestDto
+import com.recipeapp.network.dto.ShoppingListItemDto
+import com.recipeapp.network.dto.ToggleShoppingItemRequestDto
+import okhttp3.MultipartBody
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
-import retrofit2.http.Header
-import retrofit2.http.Path
+import retrofit2.http.Multipart
+import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.Part
+import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface AuthApi {
@@ -21,34 +31,52 @@ interface AuthApi {
     @POST("auth/register")
     suspend fun register(@Body request: RegisterRequestDto): AuthResponseDto
 
-    /**
-     * No @Body — the backend re-signs a new token from the current, still-valid
-     * one passed via the Authorization header. AuthInterceptor already attaches
-     * the stored bearer token to every request, so no explicit header param is
-     * needed here either.
-     */
     @POST("auth/refresh")
-    suspend fun refresh(): RefreshResponseDto
+    suspend fun refresh(@Body request: RefreshRequestDto): AuthResponseDto
 
-    /**
-     * Requires Accept: application/json, or the backend responds with a 303
-     * redirect instead of JSON (browser/HTMX default behavior).
-     */
     @POST("auth/logout")
-    suspend fun logout(@Header("Accept") accept: String = "application/json")
+    suspend fun logout(@Body request: RefreshRequestDto? = null)
 }
 
 interface RecipeApi {
-    @GET("recipes/")
+    @GET("recipes")
     suspend fun getRecipes(
-        @Query("search") search: String? = null,
+        @Query("q") q: String? = null,
+        @Query("difficulty") difficulty: String? = null,
         @Query("limit") limit: Int = 20,
         @Query("offset") offset: Int = 0
-    ): List<RecipeSummaryDto>
+    ): PaginatedDto<RecipeSummaryDto>
 
-    @GET("recipes/{id}/")
+    @GET("recipes/{id}")
     suspend fun getRecipe(@Path("id") id: String): RecipeDto
 
-    @POST("recipes/")
+    @POST("recipes")
     suspend fun createRecipe(@Body request: CreateRecipeRequestDto): RecipeDto
+
+    @Multipart
+    @POST("recipes/ocr")
+    suspend fun scanHandwrittenRecipe(@Part file: MultipartBody.Part): OcrRecipeDraftResponseDto
+}
+
+interface ShoppingListApi {
+    @GET("shopping-list")
+    suspend fun getItems(): List<ShoppingListItemDto>
+
+    @POST("shopping-list/items")
+    suspend fun addItem(@Body request: AddShoppingItemRequestDto): ShoppingListItemDto
+
+    @POST("shopping-list/from-recipe")
+    suspend fun addFromRecipe(@Body request: AddRecipeToShoppingListRequestDto): List<ShoppingListItemDto>
+
+    @PATCH("shopping-list/items/{id}")
+    suspend fun toggleItem(
+        @Path("id") id: String,
+        @Body request: ToggleShoppingItemRequestDto
+    ): ShoppingListItemDto
+
+    @DELETE("shopping-list/items/{id}")
+    suspend fun deleteItem(@Path("id") id: String)
+
+    @DELETE("shopping-list/checked")
+    suspend fun clearChecked()
 }

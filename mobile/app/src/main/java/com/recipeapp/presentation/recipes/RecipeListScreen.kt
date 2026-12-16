@@ -10,15 +10,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -28,18 +32,33 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.recipeapp.domain.model.RecipeSummary
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecipeListScreen(
     onOpenRecipe: (String) -> Unit,
     onCreateRecipe: () -> Unit,
+    onOpenShoppingList: () -> Unit,
     viewModel: RecipeListViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
 
     Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Recetas") },
+                actions = {
+                    IconButton(onClick = onOpenShoppingList) {
+                        Icon(
+                            Icons.Filled.ShoppingCart,
+                            contentDescription = "Lista de la compra"
+                        )
+                    }
+                }
+            )
+        },
         floatingActionButton = {
             FloatingActionButton(onClick = onCreateRecipe) {
-                Icon(Icons.Filled.Add, contentDescription = "Add recipe")
+                Icon(Icons.Filled.Add, contentDescription = "Nueva receta")
             }
         }
     ) { padding ->
@@ -47,8 +66,8 @@ fun RecipeListScreen(
             OutlinedTextField(
                 value = state.search,
                 onValueChange = viewModel::onSearchChange,
-                label = { Text("Search recipes") },
-                modifier = Modifier.fillMaxWidth()
+                label = { Text("Buscar recetas") },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
             )
 
             when {
@@ -63,14 +82,14 @@ fun RecipeListScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(state.error ?: "", color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = viewModel::retry) { Text("Retry") }
+                        TextButton(onClick = viewModel::retry) { Text("Reintentar") }
                     }
                 }
 
                 state.recipes.isEmpty() -> Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
-                ) { Text("No recipes yet") }
+                ) { Text("Aún no hay recetas") }
 
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -88,11 +107,16 @@ fun RecipeListScreen(
 @Composable
 private fun RecipeSummaryRow(recipe: RecipeSummary, onClick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(text = recipe.title, style = MaterialTheme.typography.titleMedium)
             if (recipe.description.isNotBlank()) {
                 Text(text = recipe.description, style = MaterialTheme.typography.bodyMedium)
             }
+            Text(
+                text = "⏱️ ${recipe.prepTime + recipe.cookTime} min · 🍽️ ${recipe.servings} raciones",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

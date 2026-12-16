@@ -2,8 +2,13 @@ package com.recipeapp.data.recipe
 
 import com.google.gson.Gson
 import com.recipeapp.data.common.toUiError
+import com.recipeapp.data.local.RecipeDao
+import com.recipeapp.data.local.RecipeSummaryEntity
 import com.recipeapp.domain.common.UiResult
+import com.recipeapp.domain.model.NewIngredient
+import com.recipeapp.domain.model.NewInstruction
 import com.recipeapp.domain.model.NewRecipe
+import com.recipeapp.domain.model.OcrRecipeDraft
 import com.recipeapp.domain.model.Recipe
 import com.recipeapp.domain.model.RecipeIngredient
 import com.recipeapp.domain.model.RecipeInstruction
@@ -13,21 +18,49 @@ import com.recipeapp.network.api.RecipeApi
 import com.recipeapp.network.dto.CreateRecipeRequestDto
 import com.recipeapp.network.dto.IngredientDto
 import com.recipeapp.network.dto.InstructionDto
+import com.recipeapp.network.dto.NewIngredientDto
+import com.recipeapp.network.dto.NewInstructionDto
+import com.recipeapp.network.dto.OcrRecipeDraftResponseDto
 import com.recipeapp.network.dto.RecipeDto
 import com.recipeapp.network.dto.RecipeSummaryDto
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class RecipeRepositoryImpl @Inject constructor(
     private val recipeApi: RecipeApi,
+    private val recipeDao: RecipeDao,
     private val gson: Gson
 ) : RecipeRepository {
 
     override suspend fun getRecipes(search: String?, limit: Int, offset: Int): UiResult<List<RecipeSummary>> =
-        runCatching { recipeApi.getRecipes(search, limit, offset) }.fold(
-            onSuccess = { list -> UiResult.Success(list.map { it.toDomain() }) },
-            onFailure = { it.toUiError(gson) }
+        runCatching {
+            val page = recipeApi.getRecipes(q = search, limit = limit, offset = offset)
+            val domainList = page.items.map { it.toDomain() }
+            if (search.isNullOrBlank() && offset == 0) {
+                recipeDao.clearAll()
+                recipeDao.upsertAll(domainList.map { RecipeSummaryEntity.fromDomain(it) })
+            }
+            domainList
+        }.fold(
+            onSuccess = { UiResult.Success(it) },
+            onFailure = { error ->
+                if (error is IOException) {
+                    val cached = if (search.isNullOrBlank()) {
+                        recipeDao.getAll()
+                    } else {
+                        recipeDao.search(search)
+                    }
+                    if (cached.isNotEmpty()) {
+                        return UiResult.Success(cached.map { it.toDomain() })
+                    }
+                }
+                error.toUiError(gson)
+            }
         )
 
     override suspend fun getRecipe(id: String): UiResult<Recipe> =
@@ -45,12 +78,46 @@ class RecipeRepositoryImpl @Inject constructor(
                     prepTime = recipe.prepTime,
                     cookTime = recipe.cookTime,
                     servings = recipe.servings,
-                    difficulty = recipe.difficulty,
+                    difficulty = recipe.difficulty.ifBlank { "medium" },
                     category = recipe.category,
                     cuisine = recipe.cuisine,
-                    imageUrl = recipe.imageUrl
+                    imageUrl = recipe.imageUrl,
+                    sourceScanUploadId = recipe.sourceScanUploadId,
+                    ingredients = recipe.ingredients.map {
+                        NewIngredientDto(
+                            name = it.name,
+                            quantity = it.quantity,
+                            unit = it.unit,
+                            amountText = it.amountText,
+                            notes = it.notes
+                        )
+                    },
+                    instructions = recipe.instructions.map {
+                        NewInstructionDto(
+                            text = it.text,
+                            durationMinutes = it.durationMinutes,
+                            temperature = it.temperature
+                        )
+                    },
+                    tags = recipe.tags
                 )
             )
+        }.fold(
+            onSuccess = { UiResult.Success(it.toDomain()) },
+            onFailure = { it.toUiError(gson) }
+        )
+
+    override suspend fun scanHandwrittenRecipe(
+        imageBytes: ByteArray,
+        mimeType: String
+    ): UiResult<OcrRecipeDraft> =
+        runCatching {
+            val part = MultipartBody.Part.createFormData(
+                "file",
+                "receta.jpg",
+                imageBytes.toRequestBody(mimeType.toMediaTypeOrNull())
+            )
+            recipeApi.scanHandwrittenRecipe(part)
         }.fold(
             onSuccess = { UiResult.Success(it.toDomain()) },
             onFailure = { it.toUiError(gson) }
@@ -61,11 +128,13 @@ class RecipeRepositoryImpl @Inject constructor(
         userId = userId,
         isOwner = isOwner,
         title = title,
-        description = description ?: "",
+        description = description,
+        prepTime = prepTime,
         cookTime = cookTime,
+        servings = servings,
         difficulty = difficulty,
-        category = category ?: "",
-        cuisine = cuisine ?: "",
+        category = category,
+        cuisine = cuisine,
         imageUrl = imageUrl,
         createdAt = createdAt
     )
@@ -83,9 +152,11 @@ class RecipeRepositoryImpl @Inject constructor(
         category = category,
         cuisine = cuisine,
         imageUrl = imageUrl,
-        ingredients = ingredients.map { it.toDomain() },
-        instructions = instructions.map { it.toDomain() },
-        tags = tags,
+        shareToken = shareToken,
+        sourceScanUploadId = sourceScanUploadId,
+        ingredients = (ingredients ?: emptyList()).map { it.toDomain() },
+        instructions = (instructions ?: emptyList()).map { it.toDomain() },
+        tags = tags ?: emptyList(),
         createdAt = createdAt,
         updatedAt = updatedAt
     )
@@ -93,8 +164,9 @@ class RecipeRepositoryImpl @Inject constructor(
     private fun IngredientDto.toDomain() = RecipeIngredient(
         id = id,
         name = name,
-        amount = amount ?: "",
-        unit = unit ?: "",
+        quantity = quantity,
+        unit = unit,
+        amountText = amountText,
         notes = notes ?: "",
         position = position
     )
@@ -103,7 +175,41 @@ class RecipeRepositoryImpl @Inject constructor(
         id = id,
         text = text,
         position = position,
-        durationMinutes = duration,
+        durationMinutes = durationMinutes,
         temperature = temperature
+    )
+
+    private fun OcrRecipeDraftResponseDto.toDomain() = OcrRecipeDraft(
+        draft = NewRecipe(
+            title = draft.title,
+            description = draft.description,
+            prepTime = draft.prepTime,
+            cookTime = draft.cookTime,
+            servings = draft.servings.coerceAtLeast(1),
+            difficulty = draft.difficulty,
+            category = draft.category,
+            cuisine = draft.cuisine,
+            imageUrl = draft.imageUrl,
+            sourceScanUploadId = sourceScanUploadId,
+            ingredients = draft.ingredients.map {
+                NewIngredient(
+                    name = it.name,
+                    quantity = it.quantity,
+                    unit = it.unit,
+                    amountText = it.amountText,
+                    notes = it.notes
+                )
+            },
+            instructions = draft.instructions.map {
+                NewInstruction(
+                    text = it.text,
+                    durationMinutes = it.durationMinutes,
+                    temperature = it.temperature
+                )
+            },
+            tags = draft.tags
+        ),
+        sourceScanUploadId = sourceScanUploadId,
+        scanUrl = scanUrl
     )
 }

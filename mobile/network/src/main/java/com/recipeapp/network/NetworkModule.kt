@@ -3,6 +3,7 @@ package com.recipeapp.network
 import com.google.gson.Gson
 import com.recipeapp.network.api.AuthApi
 import com.recipeapp.network.api.RecipeApi
+import com.recipeapp.network.api.ShoppingListApi
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -57,4 +58,9 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideRecipeApi(retrofit: Retrofit): RecipeApi = retrofit.create(RecipeApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideShoppingListApi(retrofit: Retrofit): ShoppingListApi =
+        retrofit.create(ShoppingListApi::class.java)
 }

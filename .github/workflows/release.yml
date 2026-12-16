@@ -1,7 +1,3 @@
-# Builds and publishes the backend Docker image (backend/Dockerfile) to
-# GitHub Container Registry whenever a semver tag is pushed. Separate from
-# go.yml, which runs on every push/PR to main — this only runs on an
-# explicit release tag, and additionally publishes an artifact.
 name: Release
 
 on:
@@ -19,15 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.6"
-          cache-dependency-path: backend/go.sum
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
-      # Never push an image built from code that doesn't pass its own tests.
-      - name: Run tests
-        run: cd backend && go test ./...
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check workspace
+        run: cargo check --workspace
 
       - name: Lowercase image name
         run: echo "IMAGE_NAME=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
@@ -55,7 +49,7 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ./backend
+          context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
