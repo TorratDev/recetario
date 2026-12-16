@@ -30,10 +30,10 @@ impl DesktopStore {
         let base_url = std::env::var("RECETARIO_API_URL")
             .unwrap_or_else(|_| "http://localhost:8080".to_string());
         let mut client = RecetarioClient::new(base_url);
-        if let Ok(token) = std::env::var("RECETARIO_TOKEN") {
-            if !token.trim().is_empty() {
-                client = client.with_token(token);
-            }
+        if let Ok(token) = std::env::var("RECETARIO_TOKEN")
+            && !token.trim().is_empty()
+        {
+            client = client.with_token(token);
         }
         let mut store = Self {
             client,
