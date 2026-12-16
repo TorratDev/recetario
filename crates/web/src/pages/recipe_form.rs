@@ -142,264 +142,279 @@ pub fn RecipeFormPage() -> impl IntoView {
     let on_scan_file = move |_: leptos::ev::Event| {};
 
     view! {
-        <div class="form-card">
-            <h1 style="margin-top:0;">"Nueva receta"</h1>
-
-            <div class="ocr-box">
-                <strong>"📷 Digitalizar receta manuscrita (ES / EN)"</strong>
-                <p class="muted" style="margin:0.35rem 0 0.75rem;">
-                    "Sube una foto de una receta escrita a mano. El modelo local de Ollama extraerá el borrador para que lo revises."
-                </p>
-                <input type="file" accept="image/*" on:change=on_scan_file/>
-                {move || ocr_status.get().map(|msg| view! { <p class="success-text" style="margin-top:0.5rem;">{msg}</p> })}
-            </div>
-
-            <form on:submit=move |ev| {
-                ev.prevent_default();
-                set_error_msg.set(None);
-
-                let parsed_ings = ingredients
-                    .get()
-                    .into_iter()
-                    .filter(|r| !r.name.trim().is_empty())
-                    .map(|r| NewIngredient {
-                        name: r.name,
-                        quantity: r.quantity.trim().parse::<f64>().ok(),
-                        unit: r.unit,
-                        amount_text: r.amount_text,
-                        notes: None,
-                    })
-                    .collect();
-
-                let parsed_insts = instructions
-                    .get()
-                    .into_iter()
-                    .filter(|r| !r.text.trim().is_empty())
-                    .map(|r| NewInstruction {
-                        text: r.text,
-                        duration_minutes: r.duration_minutes.trim().parse::<i32>().ok(),
-                        temperature: None,
-                    })
-                    .collect();
-
-                let tags = tags_input
-                    .get()
-                    .split(',')
-                    .map(|t| t.trim().to_string())
-                    .filter(|t| !t.is_empty())
-                    .collect();
-
-                let req = CreateRecipeRequest {
-                    title: title.get(),
-                    description: description.get(),
-                    prep_time: prep_time.get().trim().parse().unwrap_or(0),
-                    cook_time: cook_time.get().trim().parse().unwrap_or(0),
-                    servings: servings.get().trim().parse().unwrap_or(1).max(1),
-                    difficulty: Difficulty::parse(&difficulty.get()).unwrap_or(Difficulty::Medium),
-                    category: category.get(),
-                    cuisine: cuisine.get(),
-                    image_url: None,
-                    source_scan_upload_id: scan_upload_id.get(),
-                    ingredients: parsed_ings,
-                    instructions: parsed_insts,
-                    tags,
-                };
-                create_action.dispatch(req);
-            }>
-                <div class="field">
-                    <label for="title">"Título"</label>
-                    <input
-                        id="title"
-                        type="text"
-                        required
-                        placeholder="Ej. Tortilla de patatas"
-                        prop:value=title
-                        on:input=move |ev| set_title.set(event_target_value(&ev))
-                    />
-                </div>
-
-                <div class="field">
-                    <label for="description">"Descripción"</label>
-                    <textarea
-                        id="description"
-                        rows="2"
-                        placeholder="Breve resumen del plato"
-                        prop:value=description
-                        on:input=move |ev| set_description.set(event_target_value(&ev))
-                    />
-                </div>
-
-                <div class="row-actions">
-                    <div class="field" style="flex:1;">
-                        <label for="prep_time">"Prep (min)"</label>
-                        <input
-                            id="prep_time"
-                            type="number"
-                            min="0"
-                            prop:value=prep_time
-                            on:input=move |ev| set_prep_time.set(event_target_value(&ev))
-                        />
+        <div class="page-shell">
+            <div class="container">
+                <div class="form-sheet">
+                    <div class="page-head" style="margin-bottom:1.5rem;">
+                        <h1>"Nueva receta"</h1>
                     </div>
-                    <div class="field" style="flex:1;">
-                        <label for="cook_time">"Cocción (min)"</label>
-                        <input
-                            id="cook_time"
-                            type="number"
-                            min="0"
-                            prop:value=cook_time
-                            on:input=move |ev| set_cook_time.set(event_target_value(&ev))
-                        />
-                    </div>
-                    <div class="field" style="flex:1;">
-                        <label for="servings">"Raciones"</label>
-                        <input
-                            id="servings"
-                            type="number"
-                            min="1"
-                            prop:value=servings
-                            on:input=move |ev| set_servings.set(event_target_value(&ev))
-                        />
-                    </div>
-                    <div class="field" style="flex:1;">
-                        <label for="diff">"Dificultad"</label>
-                        <select
-                            id="diff"
-                            prop:value=difficulty
-                            on:change=move |ev| set_difficulty.set(event_target_value(&ev))
-                        >
-                            <option value="easy">"Fácil"</option>
-                            <option value="medium">"Media"</option>
-                            <option value="hard">"Difícil"</option>
-                        </select>
-                    </div>
-                </div>
 
-                <div class="row-actions">
-                    <div class="field" style="flex:1;">
-                        <label for="category">"Categoría"</label>
-                        <input
-                            id="category"
-                            type="text"
-                            placeholder="Ej. Arroces"
-                            prop:value=category
-                            on:input=move |ev| set_category.set(event_target_value(&ev))
-                        />
+                    <div class="ocr-zone">
+                        <h2>"Digitalizar receta manuscrita"</h2>
+                        <p class="muted prose" style="margin:0 0 1rem;">
+                            "Sube una foto de una receta escrita a mano. El modelo local extraerá los ingredientes y pasos para que los revises."
+                        </p>
+                        <input type="file" accept="image/*" on:change=on_scan_file/>
+                        {move || ocr_status.get().map(|msg| view! {
+                            <p class="success-text" style="margin:0.75rem 0 0;">{msg}</p>
+                        })}
                     </div>
-                    <div class="field" style="flex:1;">
-                        <label for="cuisine">"Cocina"</label>
-                        <input
-                            id="cuisine"
-                            type="text"
-                            placeholder="Ej. Española"
-                            prop:value=cuisine
-                            on:input=move |ev| set_cuisine.set(event_target_value(&ev))
-                        />
-                    </div>
-                </div>
 
-                <div class="field">
-                    <label for="tags">"Etiquetas (separadas por coma)"</label>
-                    <input
-                        id="tags"
-                        type="text"
-                        placeholder="rápida, vegetariana, domingo"
-                        prop:value=tags_input
-                        on:input=move |ev| set_tags_input.set(event_target_value(&ev))
-                    />
-                </div>
+                    <form on:submit=move |ev| {
+                        ev.prevent_default();
+                        set_error_msg.set(None);
 
-                <div style="margin:1.25rem 0;">
-                    <div class="row-actions" style="justify-content:space-between; margin-bottom:0.5rem;">
-                        <strong>"Ingredientes"</strong>
-                        <button
-                            type="button"
-                            class="btn btn-outline"
-                            on:click=move |_| set_ingredients.update(|v| v.push(IngredientRow::default()))
-                        >
-                            "+ Añadir ingrediente"
-                        </button>
-                    </div>
-                    {move || ingredients.get().into_iter().enumerate().map(|(idx, row)| {
-                        view! {
-                            <div class="row-actions" style="margin-bottom:0.5rem;">
+                        let parsed_ings = ingredients
+                            .get()
+                            .into_iter()
+                            .filter(|r| !r.name.trim().is_empty())
+                            .map(|r| NewIngredient {
+                                name: r.name,
+                                quantity: r.quantity.trim().parse::<f64>().ok(),
+                                unit: r.unit,
+                                amount_text: r.amount_text,
+                                notes: None,
+                            })
+                            .collect();
+
+                        let parsed_insts = instructions
+                            .get()
+                            .into_iter()
+                            .filter(|r| !r.text.trim().is_empty())
+                            .map(|r| NewInstruction {
+                                text: r.text,
+                                duration_minutes: r.duration_minutes.trim().parse::<i32>().ok(),
+                                temperature: None,
+                            })
+                            .collect();
+
+                        let tags = tags_input
+                            .get()
+                            .split(',')
+                            .map(|t| t.trim().to_string())
+                            .filter(|t| !t.is_empty())
+                            .collect();
+
+                        let req = CreateRecipeRequest {
+                            title: title.get(),
+                            description: description.get(),
+                            prep_time: prep_time.get().trim().parse().unwrap_or(0),
+                            cook_time: cook_time.get().trim().parse().unwrap_or(0),
+                            servings: servings.get().trim().parse().unwrap_or(1).max(1),
+                            difficulty: Difficulty::parse(&difficulty.get()).unwrap_or(Difficulty::Medium),
+                            category: category.get(),
+                            cuisine: cuisine.get(),
+                            image_url: None,
+                            source_scan_upload_id: scan_upload_id.get(),
+                            ingredients: parsed_ings,
+                            instructions: parsed_insts,
+                            tags,
+                        };
+                        create_action.dispatch(req);
+                    }>
+                        <div class="field">
+                            <label for="title">"Título"</label>
+                            <input
+                                id="title"
+                                type="text"
+                                required
+                                placeholder="Ej. Tortilla de patatas"
+                                prop:value=title
+                                on:input=move |ev| set_title.set(event_target_value(&ev))
+                            />
+                        </div>
+
+                        <div class="field">
+                            <label for="description">"Descripción"</label>
+                            <textarea
+                                id="description"
+                                rows="2"
+                                placeholder="Breve resumen del plato"
+                                prop:value=description
+                                on:input=move |ev| set_description.set(event_target_value(&ev))
+                            />
+                        </div>
+
+                        <div class="form-grid-4">
+                            <div class="field">
+                                <label for="prep_time">"Prep (min)"</label>
                                 <input
-                                    type="text"
-                                    placeholder="Ingrediente"
-                                    style="flex:2; padding:0.5rem; border:1px solid var(--border); border-radius:8px;"
-                                    prop:value=row.name
-                                    on:input=move |ev| {
-                                        let val = event_target_value(&ev);
-                                        set_ingredients.update(|list| if let Some(item) = list.get_mut(idx) { item.name = val; });
-                                    }
-                                />
-                                <input
-                                    type="text"
-                                    placeholder="Cant."
-                                    style="width:75px; padding:0.5rem; border:1px solid var(--border); border-radius:8px;"
-                                    prop:value=row.quantity
-                                    on:input=move |ev| {
-                                        let val = event_target_value(&ev);
-                                        set_ingredients.update(|list| if let Some(item) = list.get_mut(idx) { item.quantity = val; });
-                                    }
-                                />
-                                <input
-                                    type="text"
-                                    placeholder="Unidad"
-                                    style="width:80px; padding:0.5rem; border:1px solid var(--border); border-radius:8px;"
-                                    prop:value=row.unit
-                                    on:input=move |ev| {
-                                        let val = event_target_value(&ev);
-                                        set_ingredients.update(|list| if let Some(item) = list.get_mut(idx) { item.unit = val; });
-                                    }
-                                />
-                            </div>
-                        }
-                    }).collect_view()}
-                </div>
-
-                <div style="margin:1.25rem 0;">
-                    <div class="row-actions" style="justify-content:space-between; margin-bottom:0.5rem;">
-                        <strong>"Pasos de preparación"</strong>
-                        <button
-                            type="button"
-                            class="btn btn-outline"
-                            on:click=move |_| set_instructions.update(|v| v.push(InstructionRow::default()))
-                        >
-                            "+ Añadir paso"
-                        </button>
-                    </div>
-                    {move || instructions.get().into_iter().enumerate().map(|(idx, row)| {
-                        view! {
-                            <div class="row-actions" style="margin-bottom:0.5rem;">
-                                <input
-                                    type="text"
-                                    placeholder=format!("Paso {}", idx + 1)
-                                    style="flex:3; padding:0.5rem; border:1px solid var(--border); border-radius:8px;"
-                                    prop:value=row.text
-                                    on:input=move |ev| {
-                                        let val = event_target_value(&ev);
-                                        set_instructions.update(|list| if let Some(item) = list.get_mut(idx) { item.text = val; });
-                                    }
-                                />
-                                <input
+                                    id="prep_time"
                                     type="number"
-                                    placeholder="Min"
-                                    style="width:80px; padding:0.5rem; border:1px solid var(--border); border-radius:8px;"
-                                    prop:value=row.duration_minutes
-                                    on:input=move |ev| {
-                                        let val = event_target_value(&ev);
-                                        set_instructions.update(|list| if let Some(item) = list.get_mut(idx) { item.duration_minutes = val; });
-                                    }
+                                    min="0"
+                                    prop:value=prep_time
+                                    on:input=move |ev| set_prep_time.set(event_target_value(&ev))
                                 />
                             </div>
-                        }
-                    }).collect_view()}
+                            <div class="field">
+                                <label for="cook_time">"Cocción (min)"</label>
+                                <input
+                                    id="cook_time"
+                                    type="number"
+                                    min="0"
+                                    prop:value=cook_time
+                                    on:input=move |ev| set_cook_time.set(event_target_value(&ev))
+                                />
+                            </div>
+                            <div class="field">
+                                <label for="servings">"Raciones"</label>
+                                <input
+                                    id="servings"
+                                    type="number"
+                                    min="1"
+                                    prop:value=servings
+                                    on:input=move |ev| set_servings.set(event_target_value(&ev))
+                                />
+                            </div>
+                            <div class="field">
+                                <label for="diff">"Dificultad"</label>
+                                <select
+                                    id="diff"
+                                    prop:value=difficulty
+                                    on:change=move |ev| set_difficulty.set(event_target_value(&ev))
+                                >
+                                    <option value="easy">"Fácil"</option>
+                                    <option value="medium">"Media"</option>
+                                    <option value="hard">"Difícil"</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="form-grid-2">
+                            <div class="field">
+                                <label for="category">"Categoría"</label>
+                                <input
+                                    id="category"
+                                    type="text"
+                                    placeholder="Ej. Arroces"
+                                    prop:value=category
+                                    on:input=move |ev| set_category.set(event_target_value(&ev))
+                                />
+                            </div>
+                            <div class="field">
+                                <label for="cuisine">"Cocina"</label>
+                                <input
+                                    id="cuisine"
+                                    type="text"
+                                    placeholder="Ej. Española"
+                                    prop:value=cuisine
+                                    on:input=move |ev| set_cuisine.set(event_target_value(&ev))
+                                />
+                            </div>
+                        </div>
+
+                        <div class="field">
+                            <label for="tags">"Etiquetas (separadas por coma)"</label>
+                            <input
+                                id="tags"
+                                type="text"
+                                placeholder="rápida, vegetariana, domingo"
+                                prop:value=tags_input
+                                on:input=move |ev| set_tags_input.set(event_target_value(&ev))
+                            />
+                        </div>
+
+                        <div class="form-section">
+                            <div class="row-actions" style="justify-content:space-between; margin-bottom:0.85rem;">
+                                <h3>"Ingredientes"</h3>
+                                <button
+                                    type="button"
+                                    class="btn btn-outline"
+                                    on:click=move |_| set_ingredients.update(|v| v.push(IngredientRow::default()))
+                                >
+                                    "Añadir ingrediente"
+                                </button>
+                            </div>
+                            {move || ingredients.get().into_iter().enumerate().map(|(idx, row)| {
+                                view! {
+                                    <div class="row-actions" style="margin-bottom:0.65rem;">
+                                        <input
+                                            type="text"
+                                            placeholder="Ingrediente"
+                                            class="inline-input"
+                                            style="flex:2; min-width:180px;"
+                                            prop:value=row.name
+                                            on:input=move |ev| {
+                                                let val = event_target_value(&ev);
+                                                set_ingredients.update(|list| if let Some(item) = list.get_mut(idx) { item.name = val; });
+                                            }
+                                        />
+                                        <input
+                                            type="text"
+                                            placeholder="Cant."
+                                            class="inline-input tabular"
+                                            style="width:84px;"
+                                            prop:value=row.quantity
+                                            on:input=move |ev| {
+                                                let val = event_target_value(&ev);
+                                                set_ingredients.update(|list| if let Some(item) = list.get_mut(idx) { item.quantity = val; });
+                                            }
+                                        />
+                                        <input
+                                            type="text"
+                                            placeholder="Unidad"
+                                            class="inline-input"
+                                            style="width:92px;"
+                                            prop:value=row.unit
+                                            on:input=move |ev| {
+                                                let val = event_target_value(&ev);
+                                                set_ingredients.update(|list| if let Some(item) = list.get_mut(idx) { item.unit = val; });
+                                            }
+                                        />
+                                    </div>
+                                }
+                            }).collect_view()}
+                        </div>
+
+                        <div class="form-section">
+                            <div class="row-actions" style="justify-content:space-between; margin-bottom:0.85rem;">
+                                <h3>"Pasos de preparación"</h3>
+                                <button
+                                    type="button"
+                                    class="btn btn-outline"
+                                    on:click=move |_| set_instructions.update(|v| v.push(InstructionRow::default()))
+                                >
+                                    "Añadir paso"
+                                </button>
+                            </div>
+                            {move || instructions.get().into_iter().enumerate().map(|(idx, row)| {
+                                view! {
+                                    <div class="row-actions" style="margin-bottom:0.65rem;">
+                                        <input
+                                            type="text"
+                                            placeholder=format!("Paso {}", idx + 1)
+                                            class="inline-input"
+                                            style="flex:3; min-width:220px;"
+                                            prop:value=row.text
+                                            on:input=move |ev| {
+                                                let val = event_target_value(&ev);
+                                                set_instructions.update(|list| if let Some(item) = list.get_mut(idx) { item.text = val; });
+                                            }
+                                        />
+                                        <input
+                                            type="number"
+                                            placeholder="Min"
+                                            class="inline-input tabular"
+                                            style="width:88px;"
+                                            prop:value=row.duration_minutes
+                                            on:input=move |ev| {
+                                                let val = event_target_value(&ev);
+                                                set_instructions.update(|list| if let Some(item) = list.get_mut(idx) { item.duration_minutes = val; });
+                                            }
+                                        />
+                                    </div>
+                                }
+                            }).collect_view()}
+                        </div>
+
+                        {move || error_msg.get().map(|err| view! { <p class="error-text">{err}</p> })}
+
+                        <div class="form-section">
+                            <button type="submit" class="btn">"Guardar receta"</button>
+                        </div>
+                    </form>
                 </div>
-
-                {move || error_msg.get().map(|err| view! { <p class="error-text">{err}</p> })}
-
-                <button type="submit" class="btn">"Guardar receta"</button>
-            </form>
+            </div>
         </div>
     }
 }

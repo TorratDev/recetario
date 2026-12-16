@@ -46,35 +46,39 @@ pub fn LoginPage() -> impl IntoView {
     };
 
     view! {
-        <div class="form-card">
-            <h1 style="margin-top:0;">"Iniciar sesión"</h1>
-            <form on:submit=on_submit>
-                <div class="field">
-                    <label for="login-email">"Correo electrónico"</label>
-                    <input
-                        id="login-email"
-                        type="email"
-                        required
-                        prop:value=email
-                        on:input=move |ev| set_email.set(event_target_value(&ev))
-                    />
+        <div class="page-shell">
+            <div class="container">
+                <div class="auth-sheet">
+                    <h1 style="font-size:var(--text-heading); margin-bottom:1.5rem;">"Iniciar sesión"</h1>
+                    <form on:submit=on_submit>
+                        <div class="field">
+                            <label for="login-email">"Correo electrónico"</label>
+                            <input
+                                id="login-email"
+                                type="email"
+                                required
+                                prop:value=email
+                                on:input=move |ev| set_email.set(event_target_value(&ev))
+                            />
+                        </div>
+                        <div class="field">
+                            <label for="login-password">"Contraseña"</label>
+                            <input
+                                id="login-password"
+                                type="password"
+                                required
+                                prop:value=password
+                                on:input=move |ev| set_password.set(event_target_value(&ev))
+                            />
+                        </div>
+                        {move || error_msg.get().map(|err| view! { <p class="error-text">{err}</p> })}
+                        <div class="row-actions" style="margin-top:1.25rem; justify-content:space-between;">
+                            <button type="submit" class="btn">"Entrar"</button>
+                            <A href="/register" attr:class="text-link">"Crear una cuenta"</A>
+                        </div>
+                    </form>
                 </div>
-                <div class="field">
-                    <label for="login-password">"Contraseña"</label>
-                    <input
-                        id="login-password"
-                        type="password"
-                        required
-                        prop:value=password
-                        on:input=move |ev| set_password.set(event_target_value(&ev))
-                    />
-                </div>
-                {move || error_msg.get().map(|err| view! { <p class="error-text">{err}</p> })}
-                <div class="row-actions">
-                    <button type="submit" class="btn">"Entrar"</button>
-                    <A href="/register" attr:class="muted">"Crear una cuenta"</A>
-                </div>
-            </form>
+            </div>
         </div>
     }
 }
@@ -134,47 +138,53 @@ pub fn RegisterPage() -> impl IntoView {
     };
 
     view! {
-        <div class="form-card">
-            <h1 style="margin-top:0;">"Crear cuenta"</h1>
-            <p class="muted">"El primer usuario registrado en el servidor será administrador del hogar."</p>
-            <form on:submit=on_submit>
-                <div class="field">
-                    <label for="reg-email">"Correo electrónico"</label>
-                    <input
-                        id="reg-email"
-                        type="email"
-                        required
-                        prop:value=email
-                        on:input=move |ev| set_email.set(event_target_value(&ev))
-                    />
+        <div class="page-shell">
+            <div class="container">
+                <div class="auth-sheet">
+                    <h1 style="font-size:var(--text-heading); margin-bottom:0.5rem;">"Crear cuenta"</h1>
+                    <p class="muted prose" style="margin:0 0 1.5rem;">
+                        "El primer usuario registrado en el servidor será administrador del hogar."
+                    </p>
+                    <form on:submit=on_submit>
+                        <div class="field">
+                            <label for="reg-email">"Correo electrónico"</label>
+                            <input
+                                id="reg-email"
+                                type="email"
+                                required
+                                prop:value=email
+                                on:input=move |ev| set_email.set(event_target_value(&ev))
+                            />
+                        </div>
+                        <div class="field">
+                            <label for="reg-username">"Nombre de usuario"</label>
+                            <input
+                                id="reg-username"
+                                type="text"
+                                required
+                                prop:value=username
+                                on:input=move |ev| set_username.set(event_target_value(&ev))
+                            />
+                        </div>
+                        <div class="field">
+                            <label for="reg-password">"Contraseña (mínimo 8 caracteres)"</label>
+                            <input
+                                id="reg-password"
+                                type="password"
+                                required
+                                minlength="8"
+                                prop:value=password
+                                on:input=move |ev| set_password.set(event_target_value(&ev))
+                            />
+                        </div>
+                        {move || error_msg.get().map(|err| view! { <p class="error-text">{err}</p> })}
+                        <div class="row-actions" style="margin-top:1.25rem; justify-content:space-between;">
+                            <button type="submit" class="btn">"Registrarse"</button>
+                            <A href="/login" attr:class="text-link">"¿Ya tienes cuenta?"</A>
+                        </div>
+                    </form>
                 </div>
-                <div class="field">
-                    <label for="reg-username">"Nombre de usuario"</label>
-                    <input
-                        id="reg-username"
-                        type="text"
-                        required
-                        prop:value=username
-                        on:input=move |ev| set_username.set(event_target_value(&ev))
-                    />
-                </div>
-                <div class="field">
-                    <label for="reg-password">"Contraseña (mínimo 8 caracteres)"</label>
-                    <input
-                        id="reg-password"
-                        type="password"
-                        required
-                        minlength="8"
-                        prop:value=password
-                        on:input=move |ev| set_password.set(event_target_value(&ev))
-                    />
-                </div>
-                {move || error_msg.get().map(|err| view! { <p class="error-text">{err}</p> })}
-                <div class="row-actions">
-                    <button type="submit" class="btn">"Registrarse"</button>
-                    <A href="/login" attr:class="muted">"¿Ya tienes cuenta? Inicia sesión"</A>
-                </div>
-            </form>
+            </div>
         </div>
     }
 }
