@@ -18,6 +18,15 @@ struct InstructionRow {
     duration_minutes: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+enum OcrState {
+    Idle,
+    Processing { filename: String },
+    Success { message: String },
+    Error { message: String },
+}
+
 #[component]
 pub fn RecipeFormPage() -> impl IntoView {
     let navigate = use_navigate();
@@ -32,8 +41,12 @@ pub fn RecipeFormPage() -> impl IntoView {
     let (cuisine, set_cuisine) = signal(String::new());
     let (tags_input, set_tags_input) = signal(String::new());
     let (scan_upload_id, _set_scan_upload_id) = signal(Option::<String>::None);
-    let (ocr_status, _set_ocr_status) = signal(Option::<String>::None);
+    let (ocr_state, _set_ocr_state) = signal(OcrState::Idle);
+    let (hydrated, _set_hydrated) = signal(false);
     let (error_msg, set_error_msg) = signal(Option::<String>::None);
+
+    #[cfg(target_arch = "wasm32")]
+    Effect::new(move |_| _set_hydrated.set(true));
 
     let (ingredients, set_ingredients) = signal(vec![IngredientRow::default()]);
     let (instructions, set_instructions) = signal(vec![InstructionRow::default()]);
@@ -57,7 +70,7 @@ pub fn RecipeFormPage() -> impl IntoView {
     #[cfg(target_arch = "wasm32")]
     let on_scan_file = move |ev: leptos::ev::Event| {
         use gloo_net::http::Request;
-        use recetario_core::OcrRecipeDraftResponse;
+        use recetario_core::{ApiErrorBody, OcrRecipeDraftResponse};
         use wasm_bindgen::JsCast;
         use web_sys::{FormData, HtmlInputElement};
 
@@ -68,10 +81,19 @@ pub fn RecipeFormPage() -> impl IntoView {
         let Some(files) = input.files() else { return };
         let Some(file) = files.get(0) else { return };
 
+        let filename = file.name();
+        if file.size() == 0.0 {
+            _set_ocr_state.set(OcrState::Error {
+                message: "La imagen seleccionada está vacía.".to_string(),
+            });
+            input.set_value("");
+            return;
+        }
+
         let Ok(form) = FormData::new() else { return };
         let _ = form.append_with_blob("file", &file);
 
-        _set_ocr_status.set(Some("Analizando receta manuscrita con Ollama local...".to_string()));
+        _set_ocr_state.set(OcrState::Processing { filename });
         set_error_msg.set(None);
 
         wasm_bindgen_futures::spawn_local(async move {
@@ -85,6 +107,8 @@ pub fn RecipeFormPage() -> impl IntoView {
                 Ok(r) if r.ok() => match r.json::<OcrRecipeDraftResponse>().await {
                     Ok(ocr) => {
                         let d = ocr.draft;
+                        let ing_count = d.ingredients.len();
+                        let step_count = d.instructions.len();
                         set_title.set(d.title);
                         set_description.set(d.description);
                         set_prep_time.set(d.prep_time.to_string());
@@ -122,19 +146,35 @@ pub fn RecipeFormPage() -> impl IntoView {
                                     .collect(),
                             );
                         }
-                        _set_ocr_status.set(Some(
-                            "Borrador completado desde la foto. Revisa los datos y pulsa Guardar receta."
-                                .to_string(),
-                        ));
+                        _set_ocr_state.set(OcrState::Success {
+                            message: format!(
+                                "Imagen procesada ({ing_count} ingredientes, {step_count} pasos). Revisa los datos y pulsa Guardar receta."
+                            ),
+                        });
                     }
-                    Err(e) => _set_ocr_status.set(Some(format!("Error al leer respuesta OCR: {e}"))),
+                    Err(e) => _set_ocr_state.set(OcrState::Error {
+                        message: format!("Error al leer respuesta OCR: {e}"),
+                    }),
                 },
-                Ok(r) => _set_ocr_status.set(Some(format!(
-                    "Error del servicio OCR (HTTP {}). Inicia sesión y verifica Ollama.",
-                    r.status()
-                ))),
-                Err(e) => _set_ocr_status.set(Some(format!("Error de red en OCR: {e}"))),
+                Ok(r) => {
+                    let status = r.status();
+                    let parsed_msg = match r.json::<ApiErrorBody>().await {
+                        Ok(err) if !err.details.is_empty() => Some(err.details.join(" · ")),
+                        Ok(err) if !err.message.trim().is_empty() => Some(err.message),
+                        _ => None,
+                    };
+                    let message = parsed_msg.unwrap_or_else(|| match status {
+                        401 => "Debes iniciar sesión para procesar imágenes.".to_string(),
+                        413 => "La imagen supera el límite de 10 MB.".to_string(),
+                        _ => format!("Error del servicio OCR (HTTP {status})."),
+                    });
+                    _set_ocr_state.set(OcrState::Error { message });
+                }
+                Err(e) => _set_ocr_state.set(OcrState::Error {
+                    message: format!("Error de red al procesar la imagen: {e}"),
+                }),
             }
+            input.set_value("");
         });
     };
 
@@ -149,15 +189,42 @@ pub fn RecipeFormPage() -> impl IntoView {
                         <h1>"Nueva receta"</h1>
                     </div>
 
-                    <div class="ocr-zone">
+                    <div
+                        class="ocr-zone"
+                        id="ocr-zone"
+                        attr:data-hydrated=move || if hydrated.get() { "1" } else { "0" }
+                    >
                         <h2>"Digitalizar receta manuscrita"</h2>
                         <p class="muted prose" style="margin:0 0 1rem;">
                             "Sube una foto de una receta escrita a mano. El modelo local extraerá los ingredientes y pasos para que los revises."
                         </p>
-                        <input type="file" accept="image/*" on:change=on_scan_file/>
-                        {move || ocr_status.get().map(|msg| view! {
-                            <p class="success-text" style="margin:0.75rem 0 0;">{msg}</p>
-                        })}
+                        <input
+                            id="ocr-file-input"
+                            type="file"
+                            accept="image/*"
+                            prop:disabled=move || matches!(ocr_state.get(), OcrState::Processing { .. })
+                            on:change=on_scan_file
+                        />
+                        {move || match ocr_state.get() {
+                            OcrState::Idle => view! { <span></span> }.into_any(),
+                            OcrState::Processing { filename } => view! {
+                                <div class="ocr-status ocr-status--processing" role="status" aria-live="polite">
+                                    <span class="ocr-spinner" aria-hidden="true"></span>
+                                    <span>{format!("Procesando «{filename}» con Ollama local...")}</span>
+                                </div>
+                            }.into_any(),
+                            OcrState::Success { message } => view! {
+                                <div class="ocr-status ocr-status--success" role="status" aria-live="polite">
+                                    <span>{message}</span>
+                                </div>
+                            }.into_any(),
+                            OcrState::Error { message } => view! {
+                                <div class="ocr-status ocr-status--error" role="alert" aria-live="assertive">
+                                    <span>{message}</span>
+                                </div>
+                            }.into_any(),
+                        }}
+                        <div id="ocr-status-fallback" class="ocr-status" hidden aria-live="polite"></div>
                     </div>
 
                     <form on:submit=move |ev| {

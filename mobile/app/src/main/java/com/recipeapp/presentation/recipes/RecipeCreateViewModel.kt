@@ -14,6 +14,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+sealed interface ScanState {
+    data object Idle : ScanState
+    data class Processing(val fileName: String? = null) : ScanState
+    data class Success(val message: String) : ScanState
+    data class Error(val message: String) : ScanState
+}
+
 data class RecipeCreateUiState(
     val title: String = "",
     val description: String = "",
@@ -22,12 +29,13 @@ data class RecipeCreateUiState(
     val ingredients: List<NewIngredient> = emptyList(),
     val instructions: List<NewInstruction> = emptyList(),
     val sourceScanUploadId: String? = null,
-    val isScanning: Boolean = false,
-    val scanStatus: String? = null,
+    val scanState: ScanState = ScanState.Idle,
     val isSaving: Boolean = false,
     val error: String? = null,
     val createdRecipeId: String? = null
-)
+) {
+    val isScanning: Boolean get() = scanState is ScanState.Processing
+}
 
 @HiltViewModel
 class RecipeCreateViewModel @Inject constructor(
@@ -53,18 +61,33 @@ class RecipeCreateViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(servings = value, error = null)
     }
 
-    fun scanHandwrittenPhoto(bytes: ByteArray, mimeType: String) {
+    fun onScanStarted(fileName: String? = null) {
         _uiState.value = _uiState.value.copy(
-            isScanning = true,
-            scanStatus = "Analizando receta manuscrita con Ollama local...",
-            error = null
+            scanState = ScanState.Processing(fileName)
+        )
+    }
+
+    fun onScanFileReadError(message: String = "No se pudo leer la imagen seleccionada.") {
+        _uiState.value = _uiState.value.copy(
+            scanState = ScanState.Error(message)
+        )
+    }
+
+    fun scanHandwrittenPhoto(bytes: ByteArray, mimeType: String, fileName: String? = null) {
+        if (bytes.isEmpty()) {
+            _uiState.value = _uiState.value.copy(
+                scanState = ScanState.Error("La imagen seleccionada está vacía.")
+            )
+            return
+        }
+        _uiState.value = _uiState.value.copy(
+            scanState = ScanState.Processing(fileName)
         )
         viewModelScope.launch {
             when (val res = recipeRepository.scanHandwrittenRecipe(bytes, mimeType)) {
                 is UiResult.Success -> {
                     val d = res.data.draft
                     _uiState.value = _uiState.value.copy(
-                        isScanning = false,
                         title = d.title,
                         description = d.description,
                         cookTime = d.cookTime.toString(),
@@ -72,14 +95,14 @@ class RecipeCreateViewModel @Inject constructor(
                         ingredients = d.ingredients,
                         instructions = d.instructions,
                         sourceScanUploadId = res.data.sourceScanUploadId,
-                        scanStatus = "Borrador extraído (${d.ingredients.size} ingredientes, ${d.instructions.size} pasos). Revisa y guarda."
+                        scanState = ScanState.Success(
+                            "Imagen procesada (${d.ingredients.size} ingredientes, ${d.instructions.size} pasos). Revisa y guarda."
+                        )
                     )
                 }
                 is UiResult.Error -> {
                     _uiState.value = _uiState.value.copy(
-                        isScanning = false,
-                        scanStatus = null,
-                        error = res.message
+                        scanState = ScanState.Error(res.message)
                     )
                 }
             }

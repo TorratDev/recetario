@@ -20,6 +20,10 @@ pub enum AppError {
     Conflict(String),
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
+    #[error("{0}")]
+    ServiceUnavailable(String),
+    #[error("{0}")]
+    BadGateway(String),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -50,6 +54,19 @@ impl IntoResponse for AppError {
                     "Internal server error".to_string(),
                     Vec::new(),
                 )
+            }
+            AppError::ServiceUnavailable(msg) => {
+                tracing::error!(error = %msg, "service unavailable");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "SERVICE_UNAVAILABLE",
+                    msg,
+                    Vec::new(),
+                )
+            }
+            AppError::BadGateway(msg) => {
+                tracing::error!(error = %msg, "upstream error");
+                (StatusCode::BAD_GATEWAY, "OCR_ERROR", msg, Vec::new())
             }
             AppError::Internal(msg) => {
                 tracing::error!(error = %msg, "internal error");
