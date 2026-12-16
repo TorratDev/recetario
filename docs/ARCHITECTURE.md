@@ -23,7 +23,7 @@ recetario/
 │   ├── client/                 # Cliente HTTP tipado (usado por GPUI Desktop y CLI)
 │   ├── web/                    # UI Web en Leptos 0.8 (SSR + Hydration, #[server] functions)
 │   ├── server/                 # Servidor Axum 0.8 + SQLx SQLite + Upload WebP + Ollama OCR
-│   └── desktop/                # (Hito 4) App de escritorio nativa en Rust con GPUI
+│   └── desktop/                # App de escritorio nativa en Rust con GPUI (español, caché offline)
 └── mobile/                     # App Android nativa (Kotlin + Jetpack Compose + Room cache)
 ```
 
