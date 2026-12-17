@@ -18,20 +18,22 @@ impl RegisterRequest {
         let mut errors = Vec::new();
         let email = self.email.trim();
         if email.is_empty() || !email.contains('@') || !email.contains('.') {
-            errors.push("A valid email address is required".to_string());
+            errors.push("Introduce un correo electrónico válido".to_string());
         }
         let username = self.username.trim();
         if username.len() < 3 || username.len() > 32 {
-            errors.push("Username must be between 3 and 32 characters".to_string());
+            errors.push("El nombre de usuario debe tener entre 3 y 32 caracteres".to_string());
         }
         if !username
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         {
-            errors.push("Username may only contain letters, numbers, '_' and '-'".to_string());
+            errors.push(
+                "El nombre de usuario solo puede contener letras, números, '_' y '-'".to_string(),
+            );
         }
         if self.password.len() < 8 {
-            errors.push("Password must be at least 8 characters".to_string());
+            errors.push("La contraseña debe tener al menos 8 caracteres".to_string());
         }
         if errors.is_empty() {
             Ok(())
@@ -52,10 +54,10 @@ impl LoginRequest {
     pub fn validate(&self) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
         if self.email.trim().is_empty() {
-            errors.push("Email or username is required".to_string());
+            errors.push("Introduce tu correo electrónico o nombre de usuario".to_string());
         }
         if self.password.is_empty() {
-            errors.push("Password is required".to_string());
+            errors.push("Introduce tu contraseña".to_string());
         }
         if errors.is_empty() {
             Ok(())

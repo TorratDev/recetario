@@ -277,6 +277,9 @@ pub fn build_router(state: AppState) -> Router {
             post(server_fn_handler).get(server_fn_handler),
         )
         .nest("/api/v1", api_v1)
+        .route("/login", post(routes::auth::login_form))
+        .route("/register", post(routes::auth::register_form))
+        .route("/logout", post(routes::auth::logout_form))
         .leptos_routes_with_handler(leptos_routes, get(leptos_ssr_handler))
         .fallback(leptos_axum::file_and_error_handler::<AppState, _>(shell))
         .layer(RequestBodyLimitLayer::new(12 * 1024 * 1024))
