@@ -11,7 +11,6 @@ use crate::use_auth_guard;
 pub fn ShoppingListPage() -> AnyView {
     use_auth_guard();
     let (name, set_name) = signal(String::new());
-    let (amount_text, set_amount_text) = signal(String::new());
     let (refresh_tick, set_refresh_tick) = signal(0_u32);
     let (feedback, set_feedback) = signal(Option::<String>::None);
 
@@ -20,12 +19,12 @@ pub fn ShoppingListPage() -> AnyView {
         |_| async move { list_shopping_items_fn().await },
     );
 
-    let add_action = Action::new(move |(item_name, amt): &(String, String)| {
+    let add_action = Action::new(move |item_name: &String| {
         let req = AddShoppingItemRequest {
             name: item_name.clone(),
             quantity: None,
             unit: String::new(),
-            amount_text: amt.clone(),
+            amount_text: String::new(),
         };
         async move { add_shopping_item_fn(req).await }
     });
@@ -35,7 +34,6 @@ pub fn ShoppingListPage() -> AnyView {
             match res {
                 Ok(_) => {
                     set_name.set(String::new());
-                    set_amount_text.set(String::new());
                     set_feedback.set(None);
                     set_refresh_tick.update(|n| *n += 1);
                 }
@@ -87,29 +85,19 @@ pub fn ShoppingListPage() -> AnyView {
                             ev.prevent_default();
                             let n = name.get();
                             if !n.trim().is_empty() {
-                                add_action.dispatch((n, amount_text.get()));
+                                add_action.dispatch(n);
                             }
                         }
                     >
-                        <div class="field" style="flex:2; min-width:200px; margin-bottom:0;">
+                        <div class="field" style="flex:1; min-width:220px; margin-bottom:0;">
                             <label for="item-name">"Producto"</label>
                             <input
                                 id="item-name"
                                 type="text"
-                                placeholder="Ej. Tomates maduros"
+                                placeholder="Ej. Tomates maduros, pan, leche..."
                                 required
                                 prop:value=name
                                 on:input=move |ev| set_name.set(event_target_value(&ev))
-                            />
-                        </div>
-                        <div class="field" style="flex:1; min-width:140px; margin-bottom:0;">
-                            <label for="item-amt">"Cantidad"</label>
-                            <input
-                                id="item-amt"
-                                type="text"
-                                placeholder="Ej. 500 g"
-                                prop:value=amount_text
-                                on:input=move |ev| set_amount_text.set(event_target_value(&ev))
                             />
                         </div>
                         <button type="submit" class="btn" style="align-self:flex-end;">"Añadir"</button>
@@ -129,12 +117,6 @@ pub fn ShoppingListPage() -> AnyView {
                                         {list.into_iter().map(|item| {
                                             let id = item.id.clone();
                                             let checked = item.checked;
-                                            let qty_label = match (item.quantity, item.unit.as_str(), item.amount_text.as_str()) {
-                                                (Some(q), u, _) if !u.is_empty() => format!(" ({q} {u})"),
-                                                (Some(q), _, _) => format!(" ({q})"),
-                                                (None, _, a) if !a.is_empty() => format!(" ({a})"),
-                                                _ => String::new(),
-                                            };
                                             let cls = if checked { "check-item done" } else { "check-item" };
                                             view! {
                                                 <label class=cls>
@@ -145,7 +127,7 @@ pub fn ShoppingListPage() -> AnyView {
                                                             toggle_action.dispatch((id.clone(), !checked));
                                                         }
                                                     />
-                                                    <span class="tabular">{format!("{}{}", item.name, qty_label)}</span>
+                                                    <span>{item.name}</span>
                                                 </label>
                                             }
                                         }).collect_view()}

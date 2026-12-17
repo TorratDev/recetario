@@ -573,38 +573,39 @@ pub async fn add_shopping_item_fn(
     })
 }
 
-#[server(prefix = "/fn")]
+#[server(prefix = "/fn", input = Json)]
 pub async fn add_recipe_to_shopping_list_fn(
     recipe_id: String,
-    target_servings: i32,
+    ingredient_names: Vec<String>,
 ) -> Result<Vec<ShoppingListItem>, ServerFnError> {
     use chrono::Utc;
-    use sqlx::Row;
+    use std::collections::HashSet;
     use uuid::Uuid;
 
     let user = ssr_helpers::require_user()?;
     let pool = ssr_helpers::pool()?;
 
-    let servings: i32 = sqlx::query_scalar("SELECT servings FROM recipes WHERE id = ?")
+    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM recipes WHERE id = ?")
         .bind(&recipe_id)
         .fetch_optional(&pool)
         .await
-        .map_err(|e| ServerFnError::new(e.to_string()))?
-        .ok_or_else(|| ServerFnError::new("Receta no encontrada"))?;
+        .map_err(|e| ServerFnError::new(e.to_string()))?;
+    if exists.is_none() {
+        return Err(ServerFnError::new("Receta no encontrada"));
+    }
 
-    let scale = if target_servings > 0 && servings > 0 {
-        f64::from(target_servings) / f64::from(servings)
-    } else {
-        1.0
-    };
-
-    let ing_rows = sqlx::query(
-        "SELECT name, quantity, unit, amount_text FROM ingredients WHERE recipe_id = ? ORDER BY position ASC",
+    let existing_rows: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM shopping_list_items WHERE user_id = ? AND checked = 0",
     )
-    .bind(&recipe_id)
+    .bind(&user.id)
     .fetch_all(&pool)
     .await
     .map_err(|e| ServerFnError::new(e.to_string()))?;
+
+    let mut existing: HashSet<String> = existing_rows
+        .into_iter()
+        .map(|s| s.trim().to_lowercase())
+        .collect();
 
     let mut next_pos: i32 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(position), 0) + 1 FROM shopping_list_items WHERE user_id = ?",
@@ -616,27 +617,27 @@ pub async fn add_recipe_to_shopping_list_fn(
 
     let now = Utc::now();
     let mut tx = pool.begin().await.map_err(|e| ServerFnError::new(e.to_string()))?;
-    let mut created = Vec::with_capacity(ing_rows.len());
+    let mut created = Vec::new();
 
-    for row in ing_rows {
-        let name: String = row.try_get("name").map_err(|e| ServerFnError::new(e.to_string()))?;
-        let quantity: Option<f64> = row.try_get("quantity").map_err(|e| ServerFnError::new(e.to_string()))?;
-        let unit: String = row.try_get("unit").map_err(|e| ServerFnError::new(e.to_string()))?;
-        let amount_text: String = row.try_get("amount_text").map_err(|e| ServerFnError::new(e.to_string()))?;
-        let scaled_qty = quantity.map(|q| ((q * scale) * 100.0).round() / 100.0);
+    for raw_name in ingredient_names {
+        let name = raw_name.trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let norm = name.to_lowercase();
+        if !existing.insert(norm) {
+            continue;
+        }
+
         let item_id = Uuid::new_v4().to_string();
-
         sqlx::query(
             "INSERT INTO shopping_list_items (id, user_id, recipe_id, name, quantity, unit, amount_text, checked, position, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+             VALUES (?, ?, ?, ?, NULL, '', '', 0, ?, ?)",
         )
         .bind(&item_id)
         .bind(&user.id)
         .bind(&recipe_id)
         .bind(&name)
-        .bind(scaled_qty)
-        .bind(&unit)
-        .bind(&amount_text)
         .bind(next_pos)
         .bind(now.to_rfc3339())
         .execute(&mut *tx)
@@ -648,9 +649,9 @@ pub async fn add_recipe_to_shopping_list_fn(
             user_id: user.id.clone(),
             recipe_id: Some(recipe_id.clone()),
             name,
-            quantity: scaled_qty,
-            unit,
-            amount_text,
+            quantity: None,
+            unit: String::new(),
+            amount_text: String::new(),
             checked: false,
             position: next_pos,
             created_at: now,

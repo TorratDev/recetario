@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_params_map};
 use recetario_core::Difficulty;
@@ -47,22 +49,29 @@ pub fn RecipeDetailPage() -> AnyView {
     let (target_servings, set_target_servings) = signal(Option::<i32>::None);
     let (cook_mode, set_cook_mode) = signal(false);
     let (cook_step, set_cook_step) = signal(0_usize);
+    let (shop_select_mode, set_shop_select_mode) = signal(false);
+    let (selected_ing_indices, set_selected_ing_indices) = signal(HashSet::<usize>::new());
     let (status_msg, set_status_msg) = signal(Option::<String>::None);
     let (share_url, set_share_url) = signal(Option::<String>::None);
 
-    let add_shop_action = Action::new(move |(rid, servings): &(String, i32)| {
+    let add_shop_action = Action::new(move |(rid, names): &(String, Vec<String>)| {
         let rid = rid.clone();
-        let servings = *servings;
-        async move { add_recipe_to_shopping_list_fn(rid, servings).await }
+        let names = names.clone();
+        async move { add_recipe_to_shopping_list_fn(rid, names).await }
     });
 
     Effect::new(move |_| {
         if let Some(res) = add_shop_action.value().get() {
             match res {
-                Ok(items) => set_status_msg.set(Some(format!(
-                    "Se añadieron {} ingredientes a tu lista de la compra.",
-                    items.len()
-                ))),
+                Ok(items) => {
+                    set_shop_select_mode.set(false);
+                    let msg = match items.len() {
+                        0 => "Esos productos ya estaban en tu lista de la compra.".to_string(),
+                        1 => "Se añadió 1 producto a tu lista de la compra.".to_string(),
+                        n => format!("Se añadieron {n} productos a tu lista de la compra."),
+                    };
+                    set_status_msg.set(Some(msg));
+                }
                 Err(e) => set_status_msg.set(Some(format!("Error: {e}"))),
             }
         }
@@ -268,44 +277,143 @@ pub fn RecipeDetailPage() -> AnyView {
                                             } else {
                                                 view! {
                                                     <ul class="ingredient-list">
-                                                        {r.ingredients.iter().map(|ing| {
+                                                        {r.ingredients.iter().enumerate().map(|(idx, ing)| {
                                                             let name = ing.name.clone();
                                                             let unit = ing.unit.clone();
                                                             let amount_text = ing.amount_text.clone();
                                                             let qty = ing.quantity;
                                                             view! {
-                                                                <li class="ingredient-row">
-                                                                    <span>{name}</span>
-                                                                    <span class="ingredient-qty tabular">
-                                                                        {move || format_scaled_qty(qty, &unit, &amount_text, scale())}
-                                                                    </span>
-                                                                </li>
+                                                                {move || {
+                                                                    let name = name.clone();
+                                                                    let unit = unit.clone();
+                                                                    let amount_text = amount_text.clone();
+                                                                    if shop_select_mode.get() {
+                                                                        view! {
+                                                                            <li>
+                                                                                <label class="ingredient-row ingredient-row--selectable">
+                                                                                    <span class="ingredient-row-main">
+                                                                                        <input
+                                                                                            type="checkbox"
+                                                                                            class="ingredient-check"
+                                                                                            prop:checked=move || selected_ing_indices.get().contains(&idx)
+                                                                                            on:change=move |_| {
+                                                                                                set_selected_ing_indices.update(|set| {
+                                                                                                    if !set.remove(&idx) {
+                                                                                                        set.insert(idx);
+                                                                                                    }
+                                                                                                });
+                                                                                            }
+                                                                                        />
+                                                                                        <span>{name}</span>
+                                                                                    </span>
+                                                                                    <span class="ingredient-qty tabular">
+                                                                                        {move || format_scaled_qty(qty, &unit, &amount_text, scale())}
+                                                                                    </span>
+                                                                                </label>
+                                                                            </li>
+                                                                        }.into_any()
+                                                                    } else {
+                                                                        view! {
+                                                                            <li class="ingredient-row">
+                                                                                <span>{name}</span>
+                                                                                <span class="ingredient-qty tabular">
+                                                                                    {move || format_scaled_qty(qty, &unit, &amount_text, scale())}
+                                                                                </span>
+                                                                            </li>
+                                                                        }.into_any()
+                                                                    }
+                                                                }}
                                                             }
                                                         }).collect_view()}
                                                     </ul>
                                                 }.into_any()
                                             }}
 
-                                            <Suspense fallback=|| ()>
-                                                {move || match current_user.get() {
-                                                    Some(Ok(Some(_))) => {
-                                                        let r_id_shop = r_id_shop.clone();
-                                                        view! {
-                                                            <button
-                                                                type="button"
-                                                                class="btn"
-                                                                style="width:100%;"
-                                                                on:click=move |_| {
-                                                                    add_shop_action.dispatch((r_id_shop.clone(), current_servings()));
+                                            {
+                                                let ingredient_names_all: Vec<String> =
+                                                    r.ingredients.iter().map(|i| i.name.clone()).collect();
+                                                let ing_count = ingredient_names_all.len();
+                                                let stored_names = StoredValue::new(ingredient_names_all);
+
+                                                view! {
+                                                    <Suspense fallback=|| ()>
+                                                        {move || match current_user.get() {
+                                                            Some(Ok(Some(_))) if ing_count > 0 => {
+                                                                let r_id_shop = r_id_shop.clone();
+                                                                if !shop_select_mode.get() {
+                                                                    view! {
+                                                                        <button
+                                                                            type="button"
+                                                                            class="btn"
+                                                                            style="width:100%;"
+                                                                            on:click=move |_| {
+                                                                                set_status_msg.set(None);
+                                                                                set_selected_ing_indices.set((0..ing_count).collect());
+                                                                                set_shop_select_mode.set(true);
+                                                                            }
+                                                                        >
+                                                                            "Añadir a la lista de la compra"
+                                                                        </button>
+                                                                    }.into_any()
+                                                                } else {
+                                                                    view! {
+                                                                        <div class="shop-picker-controls">
+                                                                            <div class="shop-picker-bar">
+                                                                                <span>"Marca los productos que necesitas comprar"</span>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    class="text-btn"
+                                                                                    on:click=move |_| {
+                                                                                        let all_selected = selected_ing_indices.get().len() == ing_count;
+                                                                                        if all_selected {
+                                                                                            set_selected_ing_indices.set(HashSet::new());
+                                                                                        } else {
+                                                                                            set_selected_ing_indices.set((0..ing_count).collect());
+                                                                                        }
+                                                                                    }
+                                                                                >
+                                                                                    {move || if selected_ing_indices.get().len() == ing_count { "Ninguno" } else { "Todos" }}
+                                                                                </button>
+                                                                            </div>
+                                                                            <div class="shop-picker-actions">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    class="btn"
+                                                                                    disabled=move || selected_ing_indices.get().is_empty() || add_shop_action.pending().get()
+                                                                                    on:click=move |_| {
+                                                                                        let chosen = selected_ing_indices.get();
+                                                                                        let names: Vec<String> = stored_names
+                                                                                            .get_value()
+                                                                                            .into_iter()
+                                                                                            .enumerate()
+                                                                                            .filter_map(|(i, n)| chosen.contains(&i).then_some(n))
+                                                                                            .collect();
+                                                                                        if !names.is_empty() {
+                                                                                            add_shop_action.dispatch((r_id_shop.clone(), names));
+                                                                                        }
+                                                                                    }
+                                                                                >
+                                                                                    {move || format!("Añadir ({})", selected_ing_indices.get().len())}
+                                                                                </button>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    class="btn btn-outline"
+                                                                                    on:click=move |_| {
+                                                                                        set_shop_select_mode.set(false);
+                                                                                    }
+                                                                                >
+                                                                                    "Cancelar"
+                                                                                </button>
+                                                                            </div>
+                                                                        </div>
+                                                                    }.into_any()
                                                                 }
-                                                            >
-                                                                "Añadir a la lista de la compra"
-                                                            </button>
-                                                        }.into_any()
-                                                    }
-                                                    _ => ().into_any(),
-                                                }}
-                                            </Suspense>
+                                                            }
+                                                            _ => ().into_any(),
+                                                        }}
+                                                    </Suspense>
+                                                }
+                                            }
                                         </aside>
 
                                         <section class="instructions-panel">
