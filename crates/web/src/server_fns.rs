@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use leptos::server_fn::codec::Json;
 use recetario_core::{
     AddShoppingItemRequest, Collection, CreateCollectionRequest, CreateRecipeRequest,
     RecipeDetail, RecipeSummary, ShareLinkResponse, ShoppingListItem, UserPublic,
@@ -284,7 +285,7 @@ pub async fn get_recipe_fn(id: String) -> Result<RecipeDetail, ServerFnError> {
     ssr_helpers::load_recipe_detail(&pool, &id, viewer.as_ref().map(|u| u.id.as_str())).await
 }
 
-#[server(prefix = "/fn")]
+#[server(prefix = "/fn", input = Json)]
 pub async fn create_recipe_fn(req: CreateRecipeRequest) -> Result<RecipeDetail, ServerFnError> {
     use chrono::Utc;
     use uuid::Uuid;
@@ -459,7 +460,7 @@ pub async fn list_collections_fn() -> Result<Vec<Collection>, ServerFnError> {
     Ok(out)
 }
 
-#[server(prefix = "/fn")]
+#[server(prefix = "/fn", input = Json)]
 pub async fn create_collection_fn(req: CreateCollectionRequest) -> Result<Collection, ServerFnError> {
     use chrono::Utc;
     use uuid::Uuid;
@@ -520,7 +521,7 @@ pub async fn list_shopping_items_fn() -> Result<Vec<ShoppingListItem>, ServerFnE
     Ok(out)
 }
 
-#[server(prefix = "/fn")]
+#[server(prefix = "/fn", input = Json)]
 pub async fn add_shopping_item_fn(
     req: AddShoppingItemRequest,
 ) -> Result<ShoppingListItem, ServerFnError> {
