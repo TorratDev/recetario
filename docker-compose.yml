@@ -9,16 +9,43 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env — see .env.example}
       DATABASE_URL: sqlite:///app/data/recetario.db
       UPLOAD_DIR: /app/uploads
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
       OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-qwen2.5vl}
+      OLLAMA_AUTO_START: "false"
+      OLLAMA_AUTO_PULL: ${OLLAMA_AUTO_PULL:-true}
       PORT: "8080"
     volumes:
       - recetario-db:/app/data
       - recetario-uploads:/app/uploads
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      - ollama
     restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - recetario-ollama:/root/.ollama
+    restart: unless-stopped
+
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-qwen2.5vl}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until ollama list >/dev/null 2>&1; do
+          sleep 1
+        done
+        ollama pull "$${OLLAMA_VISION_MODEL}"
+    restart: "no"
 
 volumes:
   recetario-db:
   recetario-uploads:
+  recetario-ollama:

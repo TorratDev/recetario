@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod db;
 pub mod error;
+pub mod ollama;
 pub mod routes;
 
 use axum::body::Body;
@@ -20,6 +21,7 @@ use recetario_core::CurrentUser;
 use recetario_web::{shell, App};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::services::ServeDir;
@@ -36,6 +38,7 @@ pub struct AppState {
     pub ollama_url: String,
     pub ollama_vision_model: String,
     pub http_client: reqwest::Client,
+    pub ollama: Arc<ollama::OllamaManager>,
 }
 
 impl FromRef<AppState> for LeptosOptions {
@@ -53,6 +56,14 @@ impl AppState {
         ollama_url: String,
         ollama_vision_model: String,
     ) -> Self {
+        let http_client = reqwest::Client::new();
+        let ollama = Arc::new(ollama::OllamaManager::new(
+            ollama_url.clone(),
+            ollama_vision_model.clone(),
+            false,
+            false,
+            http_client.clone(),
+        ));
         Self {
             pool,
             jwt_secret,
@@ -60,8 +71,20 @@ impl AppState {
             upload_dir,
             ollama_url,
             ollama_vision_model,
-            http_client: reqwest::Client::new(),
+            http_client,
+            ollama,
         }
+    }
+
+    pub fn with_ollama_management(mut self, auto_start: bool, auto_pull: bool) -> Self {
+        self.ollama = Arc::new(ollama::OllamaManager::new(
+            self.ollama_url.clone(),
+            self.ollama_vision_model.clone(),
+            auto_start,
+            auto_pull,
+            self.http_client.clone(),
+        ));
+        self
     }
 }
 

@@ -63,6 +63,8 @@ pub async fn scan_handwritten_recipe(
     let raw = read_multipart_file(&mut multipart).await?;
     let (upload, webp_bytes) = save_optimized_upload(&state, &auth.user_id, &raw).await?;
 
+    state.ollama.ensure_ready().await?;
+
     let encoded_img = STANDARD.encode(&webp_bytes);
     let endpoint = format!("{}/api/chat", state.ollama_url.trim_end_matches('/'));
 
