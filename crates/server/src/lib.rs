@@ -76,14 +76,22 @@ impl AppState {
         }
     }
 
-    pub fn with_ollama_management(mut self, auto_start: bool, auto_pull: bool) -> Self {
-        self.ollama = Arc::new(ollama::OllamaManager::new(
-            self.ollama_url.clone(),
-            self.ollama_vision_model.clone(),
-            auto_start,
-            auto_pull,
-            self.http_client.clone(),
-        ));
+    pub fn with_ollama_management(
+        mut self,
+        auto_start: bool,
+        auto_pull: bool,
+        keep_alive: String,
+    ) -> Self {
+        self.ollama = Arc::new(
+            ollama::OllamaManager::new(
+                self.ollama_url.clone(),
+                self.ollama_vision_model.clone(),
+                auto_start,
+                auto_pull,
+                self.http_client.clone(),
+            )
+            .with_keep_alive(keep_alive),
+        );
         self
     }
 }

@@ -4,8 +4,9 @@ use http_body_util::BodyExt;
 use image::{ImageFormat, Rgba, RgbaImage};
 use leptos::server_fn::ServerFn;
 use recetario_core::{
-    BatchCreateRecipesRequest, BatchCreateRecipesResponse, CreateRecipeRequest, Difficulty,
-    NewIngredient, NewInstruction, Paginated, RecipeDetail, RecipeSummary, UploadInfo,
+    AddRecipeToShoppingListRequest, BatchCreateRecipesRequest, BatchCreateRecipesResponse,
+    CreateRecipeRequest, Difficulty, NewIngredient, NewInstruction, Paginated, RecipeDetail,
+    RecipeSummary, ShoppingListItem, UploadInfo,
 };
 use recetario_server::{AppState, build_router, db, default_leptos_options};
 use recetario_web::server_fns::{CreateRecipeFn, ListRecipesFn};
@@ -386,6 +387,127 @@ async fn batch_create_recipes_creates_all_atomically_and_rejects_invalid_batches
     assert_eq!(created.recipes.len(), 2);
     assert_eq!(created.recipes[0].title, "Gazpacho andaluz");
     assert_eq!(created.recipes[1].title, "Salmorejo cordobés");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn shopping_list_from_recipe_adds_selected_names_without_quantities_and_deduplicates() {
+    let temp_dir = std::env::temp_dir().join(format!("recetario-test-{}", Uuid::new_v4()));
+    let app = test_app(temp_dir.clone()).await;
+    let cookie = register_and_get_cookie(&app).await;
+
+    let create_req = CreateRecipeRequest {
+        title: "Tortilla".to_string(),
+        description: String::new(),
+        prep_time: 10,
+        cook_time: 15,
+        servings: 4,
+        difficulty: Difficulty::Easy,
+        category: "Principal".to_string(),
+        cuisine: "Española".to_string(),
+        image_url: None,
+        source_scan_upload_id: None,
+        ingredients: vec![
+            NewIngredient {
+                name: "Huevos".to_string(),
+                quantity: Some(4.0),
+                unit: "ud".to_string(),
+                amount_text: "4 ud".to_string(),
+                notes: None,
+            },
+            NewIngredient {
+                name: "Sal".to_string(),
+                quantity: Some(1.0),
+                unit: "pizca".to_string(),
+                amount_text: "1 pizca".to_string(),
+                notes: None,
+            },
+            NewIngredient {
+                name: "Patatas".to_string(),
+                quantity: Some(500.0),
+                unit: "g".to_string(),
+                amount_text: "500 g".to_string(),
+                notes: None,
+            },
+        ],
+        instructions: vec![],
+        tags: vec![],
+    };
+
+    let recipe_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/recipes")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &cookie)
+                .body(Body::from(serde_json::to_vec(&create_req).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(recipe_resp.status(), StatusCode::CREATED);
+    let recipe_bytes = recipe_resp.into_body().collect().await.unwrap().to_bytes();
+    let recipe: RecipeDetail = serde_json::from_slice(&recipe_bytes).unwrap();
+
+    let first_req = AddRecipeToShoppingListRequest {
+        recipe_id: recipe.id.clone(),
+        target_servings: None,
+        ingredient_names: Some(vec!["Huevos".to_string(), "Patatas".to_string()]),
+    };
+    let first_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/shopping-list/from-recipe")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &cookie)
+                .body(Body::from(serde_json::to_vec(&first_req).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first_resp.status(), StatusCode::CREATED);
+    let first_bytes = first_resp.into_body().collect().await.unwrap().to_bytes();
+    let first_items: Vec<ShoppingListItem> = serde_json::from_slice(&first_bytes).unwrap();
+    assert_eq!(first_items.len(), 2);
+    assert_eq!(first_items[0].name, "Huevos");
+    assert_eq!(first_items[1].name, "Patatas");
+    for item in &first_items {
+        assert_eq!(item.quantity, None);
+        assert_eq!(item.unit, "");
+        assert_eq!(item.amount_text, "");
+    }
+
+    let second_req = AddRecipeToShoppingListRequest {
+        recipe_id: recipe.id,
+        target_servings: None,
+        ingredient_names: Some(vec![
+            "huevos".to_string(),
+            "Patatas".to_string(),
+            "Cebolla".to_string(),
+        ]),
+    };
+    let second_resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/shopping-list/from-recipe")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &cookie)
+                .body(Body::from(serde_json::to_vec(&second_req).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second_resp.status(), StatusCode::CREATED);
+    let second_bytes = second_resp.into_body().collect().await.unwrap().to_bytes();
+    let second_items: Vec<ShoppingListItem> = serde_json::from_slice(&second_bytes).unwrap();
+    assert_eq!(second_items.len(), 1);
+    assert_eq!(second_items[0].name, "Cebolla");
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
