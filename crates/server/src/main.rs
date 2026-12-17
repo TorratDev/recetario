@@ -32,6 +32,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "http://localhost:11434".to_string());
     let ollama_vision_model = std::env::var("OLLAMA_VISION_MODEL")
         .unwrap_or_else(|_| "qwen2.5vl".to_string());
+    let ollama_auto_start = parse_env_bool("OLLAMA_AUTO_START", true);
+    let ollama_auto_pull = parse_env_bool("OLLAMA_AUTO_PULL", true);
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -55,8 +57,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         upload_dir,
         ollama_url,
         ollama_vision_model,
-    );
+    )
+    .with_ollama_management(ollama_auto_start, ollama_auto_pull);
+    let ollama_manager = state.ollama.clone();
     let app = build_router(state);
+
+    if ollama_manager.auto_start_enabled() {
+        let warmup_ollama = ollama_manager.clone();
+        tokio::spawn(async move {
+            if let Err(err) = warmup_ollama.ensure_ready().await {
+                tracing::warn!(error = ?err, "Background Ollama warmup failed; will retry on first OCR request");
+            } else {
+                tracing::info!("Ollama OCR service is ready");
+            }
+        });
+    }
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = TcpListener::bind(addr).await?;
@@ -66,7 +81,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
+    ollama_manager.shutdown().await;
+
     Ok(())
+}
+
+fn parse_env_bool(name: &str, default: bool) -> bool {
+    match std::env::var(name) {
+        Ok(val) => !matches!(
+            val.trim().to_ascii_lowercase().as_str(),
+            "false" | "0" | "no"
+        ),
+        Err(_) => default,
+    }
 }
 
 async fn shutdown_signal() {
