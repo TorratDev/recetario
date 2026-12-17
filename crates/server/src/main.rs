@@ -34,6 +34,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "qwen2.5vl".to_string());
     let ollama_auto_start = parse_env_bool("OLLAMA_AUTO_START", true);
     let ollama_auto_pull = parse_env_bool("OLLAMA_AUTO_PULL", true);
+    let ollama_warmup = parse_env_bool("OLLAMA_WARMUP", true);
+    let ollama_keep_alive = std::env::var("OLLAMA_KEEP_ALIVE")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "15m".to_string());
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -58,14 +63,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ollama_url,
         ollama_vision_model,
     )
-    .with_ollama_management(ollama_auto_start, ollama_auto_pull);
+    .with_ollama_management(ollama_auto_start, ollama_auto_pull, ollama_keep_alive);
     let ollama_manager = state.ollama.clone();
     let app = build_router(state);
 
-    if ollama_manager.auto_start_enabled() {
+    if ollama_warmup {
         let warmup_ollama = ollama_manager.clone();
         tokio::spawn(async move {
-            if let Err(err) = warmup_ollama.ensure_ready().await {
+            if let Err(err) = warmup_ollama.warmup().await {
                 tracing::warn!(error = ?err, "Background Ollama warmup failed; will retry on first OCR request");
             } else {
                 tracing::info!("Ollama OCR service is ready");

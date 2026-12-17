@@ -13,6 +13,8 @@ services:
       OLLAMA_VISION_MODEL: ${OLLAMA_VISION_MODEL:-qwen2.5vl}
       OLLAMA_AUTO_START: "false"
       OLLAMA_AUTO_PULL: ${OLLAMA_AUTO_PULL:-true}
+      OLLAMA_WARMUP: ${OLLAMA_WARMUP:-true}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-15m}
       PORT: "8080"
     volumes:
       - recetario-db:/app/data

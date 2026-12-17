@@ -15,6 +15,7 @@ struct OllamaChatRequest<'a> {
     model: &'a str,
     stream: bool,
     format: &'a str,
+    keep_alive: &'a str,
     messages: Vec<OllamaMessage<'a>>,
 }
 
@@ -72,6 +73,7 @@ pub async fn scan_handwritten_recipe(
         model: &state.ollama_vision_model,
         stream: false,
         format: "json",
+        keep_alive: state.ollama.keep_alive(),
         messages: vec![OllamaMessage {
             role: "user",
             content: OCR_PROMPT,
