@@ -9,6 +9,8 @@ use crate::error::AppError;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+const DEFAULT_KEEP_ALIVE: &str = "15m";
+
 #[derive(Deserialize)]
 struct OllamaTagsResponse {
     #[serde(default)]
@@ -26,12 +28,21 @@ struct OllamaPullRequest<'a> {
     stream: bool,
 }
 
+#[derive(Serialize)]
+struct OllamaWarmupRequest<'a> {
+    model: &'a str,
+    stream: bool,
+    keep_alive: &'a str,
+    messages: [(); 0],
+}
+
 /// Manages the lifecycle and model availability of an Ollama instance.
 pub struct OllamaManager {
     base_url: String,
     model: String,
     auto_start: bool,
     auto_pull: bool,
+    keep_alive: String,
     http_client: reqwest::Client,
     child: Mutex<Option<Child>>,
 }
@@ -53,9 +64,26 @@ impl OllamaManager {
             model,
             auto_start: effective_auto_start,
             auto_pull,
+            keep_alive: DEFAULT_KEEP_ALIVE.to_string(),
             http_client,
             child: Mutex::new(None),
         }
+    }
+
+    /// Configures how long Ollama keeps the vision model loaded in memory.
+    pub fn with_keep_alive(mut self, keep_alive: String) -> Self {
+        let trimmed = keep_alive.trim();
+        self.keep_alive = if trimmed.is_empty() {
+            DEFAULT_KEEP_ALIVE.to_string()
+        } else {
+            trimmed.to_string()
+        };
+        self
+    }
+
+    /// Returns the configured `keep_alive` duration string for Ollama requests.
+    pub fn keep_alive(&self) -> &str {
+        &self.keep_alive
     }
 
     /// Returns whether automatic local startup is enabled for this manager.
@@ -161,6 +189,57 @@ impl OllamaManager {
         }
 
         self.ensure_model_available().await
+    }
+
+    /// Preloads the configured vision model into Ollama's memory without generating tokens.
+    pub async fn preload_model(&self) -> Result<(), AppError> {
+        tracing::info!(
+            model = %self.model,
+            keep_alive = %self.keep_alive,
+            "Preloading Ollama vision model into memory"
+        );
+        let started = std::time::Instant::now();
+        let chat_url = format!("{}/api/chat", self.base_url);
+        let resp = self
+            .http_client
+            .post(&chat_url)
+            .json(&OllamaWarmupRequest {
+                model: &self.model,
+                stream: false,
+                keep_alive: &self.keep_alive,
+                messages: [],
+            })
+            .send()
+            .await
+            .map_err(|e| {
+                tracing::error!(url = %chat_url, model = %self.model, error = %e, "Failed to preload Ollama model");
+                AppError::ServiceUnavailable(
+                    "El servicio de OCR (Ollama) no está disponible. Verifica que Ollama esté ejecutándose."
+                        .to_string(),
+                )
+            })?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            tracing::error!(model = %self.model, %status, body = %body, "Ollama warmup `/api/chat` returned error status");
+            return Err(AppError::BadGateway(format!(
+                "El servicio de OCR devolvió un error (HTTP {status}). Verifica que el modelo de visión esté disponible."
+            )));
+        }
+
+        tracing::info!(
+            model = %self.model,
+            elapsed_ms = started.elapsed().as_millis(),
+            "Ollama vision model preloaded and ready"
+        );
+        Ok(())
+    }
+
+    /// Ensures Ollama is reachable and its vision model is downloaded and loaded into memory.
+    pub async fn warmup(&self) -> Result<(), AppError> {
+        self.ensure_ready().await?;
+        self.preload_model().await
     }
 
     async fn ensure_model_available(&self) -> Result<(), AppError> {
@@ -411,5 +490,68 @@ mod tests {
 
         let err = manager.ensure_ready().await.unwrap_err();
         assert!(matches!(err, AppError::ServiceUnavailable(_)));
+    }
+
+    #[tokio::test]
+    async fn warmup_ensures_ready_and_preloads_model_with_keep_alive() {
+        let captured = Arc::new(Mutex::new(None::<serde_json::Value>));
+        let captured_clone = captured.clone();
+
+        let app = Router::new()
+            .route(
+                "/api/tags",
+                get(|| async { Json(json!({ "models": [{ "name": "qwen2.5vl:latest" }] })) }),
+            )
+            .route(
+                "/api/chat",
+                post(move |Json(body): Json<serde_json::Value>| {
+                    let slot = captured_clone.clone();
+                    async move {
+                        *slot.lock().await = Some(body);
+                        Json(json!({ "done": true }))
+                    }
+                }),
+            );
+        let base_url = spawn_mock_ollama(app).await;
+        let manager = OllamaManager::new(
+            base_url,
+            "qwen2.5vl".to_string(),
+            false,
+            false,
+            reqwest::Client::new(),
+        )
+        .with_keep_alive("30m".to_string());
+
+        assert!(manager.warmup().await.is_ok());
+
+        let payload = captured.lock().await.clone().expect("chat payload captured");
+        assert_eq!(payload["model"], "qwen2.5vl");
+        assert_eq!(payload["stream"], false);
+        assert_eq!(payload["keep_alive"], "30m");
+        assert_eq!(payload["messages"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn warmup_returns_bad_gateway_when_preload_fails() {
+        let app = Router::new()
+            .route(
+                "/api/tags",
+                get(|| async { Json(json!({ "models": [{ "name": "qwen2.5vl:latest" }] })) }),
+            )
+            .route(
+                "/api/chat",
+                post(|| async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }),
+            );
+        let base_url = spawn_mock_ollama(app).await;
+        let manager = OllamaManager::new(
+            base_url,
+            "qwen2.5vl".to_string(),
+            false,
+            false,
+            reqwest::Client::new(),
+        );
+
+        let err = manager.warmup().await.unwrap_err();
+        assert!(matches!(err, AppError::BadGateway(_)));
     }
 }
