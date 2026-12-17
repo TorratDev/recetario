@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use leptos_router::components::A;
 use recetario_core::CreateCollectionRequest;
 
 use crate::server_fns::{create_collection_fn, list_collections_fn};
@@ -103,12 +104,27 @@ pub fn CollectionsPage() -> AnyView {
                             }.into_any(),
                             Ok(list) => view! {
                                 <div class="recipe-grid">
-                                    {list.into_iter().map(|c| view! {
-                                        <div class="recipe-item">
-                                            <span class="meta-line">{if c.is_public { "Pública" } else { "Privada" }}</span>
-                                            <h3>{c.name}</h3>
-                                            <p>{c.description}</p>
-                                        </div>
+                                    {list.into_iter().map(|c| {
+                                        let href = format!("/collections/{}", c.id);
+                                        let count = c.recipe_ids.len();
+                                        let count_label = match count {
+                                            0 => "0 recetas".to_string(),
+                                            1 => "1 receta".to_string(),
+                                            n => format!("{n} recetas"),
+                                        };
+                                        let desc = if c.description.trim().is_empty() {
+                                            "Sin descripción".to_string()
+                                        } else {
+                                            c.description
+                                        };
+                                        view! {
+                                            <A href=href attr:class="recipe-item">
+                                                <span class="meta-line">{if c.is_public { "Pública" } else { "Privada" }}</span>
+                                                <h3>{c.name}</h3>
+                                                <p>{desc}</p>
+                                                <span class="recipe-item-foot tabular">{count_label}</span>
+                                            </A>
+                                        }
                                     }).collect_view()}
                                 </div>
                             }.into_any(),

@@ -12,6 +12,7 @@ use recetario_core::UserPublic;
 
 use pages::{
     auth::{LoginPage, RegisterPage},
+    collection_detail::CollectionDetailPage,
     collections::CollectionsPage,
     home::HomePage,
     recipe_detail::RecipeDetailPage,
@@ -583,6 +584,57 @@ p, li {
   border-top: 1px solid var(--border);
   font-size: var(--text-sm);
   color: var(--muted);
+}
+
+.recipe-item-link {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  flex: 1;
+}
+
+.recipe-item-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.btn-sm {
+  padding: 0.32rem 0.75rem;
+  font-size: var(--text-sm);
+}
+
+.collection-picker {
+  margin-bottom: 2rem;
+}
+
+.collection-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.collection-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.collection-picker-item input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.collection-picker-item span:nth-child(2) {
+  font-weight: 600;
+  flex: 1;
 }
 
 /* Dark Botanical Craft Band */
@@ -1470,6 +1522,7 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/recipes/:id") view=RecipeDetailPage/>
                     <Route path=path!("/shopping-list") view=ShoppingListPage/>
                     <Route path=path!("/collections") view=CollectionsPage/>
+                    <Route path=path!("/collections/:id") view=CollectionDetailPage/>
                     <Route path=path!("/login") view=LoginPage/>
                     <Route path=path!("/register") view=RegisterPage/>
                 </Routes>

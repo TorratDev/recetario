@@ -1,8 +1,9 @@
 use leptos::prelude::*;
 use leptos::server_fn::codec::Json;
 use recetario_core::{
-    AddShoppingItemRequest, Collection, CreateCollectionRequest, CreateRecipeRequest,
-    RecipeDetail, RecipeSummary, ShareLinkResponse, ShoppingListItem, UserPublic,
+    AddShoppingItemRequest, Collection, CollectionDetail, CreateCollectionRequest,
+    CreateRecipeRequest, RecipeDetail, RecipeSummary, ShareLinkResponse, ShoppingListItem,
+    UpdateCollectionRequest, UserPublic,
 };
 
 #[cfg(feature = "ssr")]
@@ -164,7 +165,23 @@ mod ssr_helpers {
         })
     }
 
-    pub fn row_to_collection(row: &sqlx::sqlite::SqliteRow) -> Result<Collection, ServerFnError> {
+    pub async fn load_collection_recipe_ids(
+        pool: &SqlitePool,
+        collection_id: &str,
+    ) -> Result<Vec<String>, ServerFnError> {
+        sqlx::query_scalar(
+            "SELECT recipe_id FROM collection_recipes WHERE collection_id = ? ORDER BY recipe_id ASC",
+        )
+        .bind(collection_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ServerFnError::new(e.to_string()))
+    }
+
+    pub fn row_to_collection(
+        row: &sqlx::sqlite::SqliteRow,
+        recipe_ids: Vec<String>,
+    ) -> Result<Collection, ServerFnError> {
         let is_public: i64 = row.try_get("is_public").map_err(|e| ServerFnError::new(e.to_string()))?;
         let created_at: String = row.try_get("created_at").map_err(|e| ServerFnError::new(e.to_string()))?;
         let updated_at: String = row.try_get("updated_at").map_err(|e| ServerFnError::new(e.to_string()))?;
@@ -174,10 +191,40 @@ mod ssr_helpers {
             name: row.try_get("name").map_err(|e| ServerFnError::new(e.to_string()))?,
             description: row.try_get("description").map_err(|e| ServerFnError::new(e.to_string()))?,
             is_public: is_public != 0,
-            recipe_ids: Vec::new(),
+            recipe_ids,
             created_at: parse_dt(&created_at),
             updated_at: parse_dt(&updated_at),
         })
+    }
+
+    pub async fn load_collection(
+        pool: &SqlitePool,
+        id: &str,
+    ) -> Result<Collection, ServerFnError> {
+        let row = sqlx::query(
+            "SELECT id, user_id, name, description, is_public, created_at, updated_at
+             FROM collections WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| ServerFnError::new(e.to_string()))?
+        .ok_or_else(|| ServerFnError::new("Colección no encontrada"))?;
+
+        let recipe_ids = load_collection_recipe_ids(pool, id).await?;
+        row_to_collection(&row, recipe_ids)
+    }
+
+    pub async fn ensure_owned_collection(
+        pool: &SqlitePool,
+        id: &str,
+        user_id: &str,
+    ) -> Result<Collection, ServerFnError> {
+        let c = load_collection(pool, id).await?;
+        if c.user_id != user_id {
+            return Err(ServerFnError::new("Colección no encontrada"));
+        }
+        Ok(c)
     }
 
     pub fn row_to_shopping_item(
@@ -480,6 +527,8 @@ pub async fn create_share_link_fn(recipe_id: String) -> Result<ShareLinkResponse
 
 #[server(prefix = "/fn")]
 pub async fn list_collections_fn() -> Result<Vec<Collection>, ServerFnError> {
+    use sqlx::Row;
+
     let user = ssr_helpers::require_user()?;
     let pool = ssr_helpers::pool()?;
     let rows = sqlx::query(
@@ -493,9 +542,52 @@ pub async fn list_collections_fn() -> Result<Vec<Collection>, ServerFnError> {
 
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        out.push(ssr_helpers::row_to_collection(&row)?);
+        let id: String = row.try_get("id").map_err(|e| ServerFnError::new(e.to_string()))?;
+        let recipe_ids = ssr_helpers::load_collection_recipe_ids(&pool, &id).await?;
+        out.push(ssr_helpers::row_to_collection(&row, recipe_ids)?);
     }
     Ok(out)
+}
+
+#[server(prefix = "/fn")]
+pub async fn get_collection_detail_fn(id: String) -> Result<CollectionDetail, ServerFnError> {
+    use sqlx::Row;
+
+    let viewer = ssr_helpers::optional_user();
+    let viewer_id = viewer.as_ref().map(|u| u.id.as_str());
+    let pool = ssr_helpers::pool()?;
+
+    let collection = ssr_helpers::load_collection(&pool, &id).await?;
+    let is_owner = viewer_id == Some(collection.user_id.as_str());
+    if !collection.is_public && !is_owner {
+        return Err(ServerFnError::new("Colección no encontrada"));
+    }
+
+    let rows = sqlx::query(
+        "SELECT r.id, r.user_id, r.title, r.description, r.prep_time, r.cook_time, r.servings,
+                r.difficulty, r.category, r.cuisine, r.image_url, r.created_at, r.updated_at
+         FROM collection_recipes cr
+         INNER JOIN recipes r ON r.id = cr.recipe_id
+         WHERE cr.collection_id = ?
+         ORDER BY r.created_at DESC",
+    )
+    .bind(&id)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| ServerFnError::new(e.to_string()))?;
+
+    let mut recipes = Vec::with_capacity(rows.len());
+    for row in rows {
+        let rid: String = row.try_get("id").map_err(|e| ServerFnError::new(e.to_string()))?;
+        let tags = ssr_helpers::load_tags(&pool, &rid).await?;
+        recipes.push(ssr_helpers::row_to_recipe_summary(&row, tags, viewer_id)?);
+    }
+
+    Ok(CollectionDetail {
+        collection,
+        is_owner,
+        recipes,
+    })
 }
 
 #[server(prefix = "/fn", input = Json)]
@@ -536,6 +628,101 @@ pub async fn create_collection_fn(req: CreateCollectionRequest) -> Result<Collec
         created_at: now,
         updated_at: now,
     })
+}
+
+#[server(prefix = "/fn", input = Json)]
+pub async fn update_collection_fn(
+    id: String,
+    req: UpdateCollectionRequest,
+) -> Result<Collection, ServerFnError> {
+    use chrono::Utc;
+
+    let user = ssr_helpers::require_user()?;
+    if let Err(errs) = req.validate() {
+        return Err(ServerFnError::new(errs.join(", ")));
+    }
+    let pool = ssr_helpers::pool()?;
+    ssr_helpers::ensure_owned_collection(&pool, &id, &user.id).await?;
+
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "UPDATE collections SET name = ?, description = ?, is_public = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(req.name.trim())
+    .bind(req.description.trim())
+    .bind(if req.is_public { 1_i64 } else { 0_i64 })
+    .bind(&now)
+    .bind(&id)
+    .execute(&pool)
+    .await
+    .map_err(|e| ServerFnError::new(e.to_string()))?;
+
+    ssr_helpers::load_collection(&pool, &id).await
+}
+
+#[server(prefix = "/fn")]
+pub async fn delete_collection_fn(id: String) -> Result<(), ServerFnError> {
+    let user = ssr_helpers::require_user()?;
+    let pool = ssr_helpers::pool()?;
+    ssr_helpers::ensure_owned_collection(&pool, &id, &user.id).await?;
+
+    sqlx::query("DELETE FROM collections WHERE id = ?")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .map_err(|e| ServerFnError::new(e.to_string()))?;
+    Ok(())
+}
+
+#[server(prefix = "/fn")]
+pub async fn add_recipe_to_collection_fn(
+    collection_id: String,
+    recipe_id: String,
+) -> Result<(), ServerFnError> {
+    let user = ssr_helpers::require_user()?;
+    let recipe_id = recipe_id.trim().to_string();
+    if recipe_id.is_empty() {
+        return Err(ServerFnError::new("Selecciona una receta"));
+    }
+    let pool = ssr_helpers::pool()?;
+    ssr_helpers::ensure_owned_collection(&pool, &collection_id, &user.id).await?;
+
+    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM recipes WHERE id = ?")
+        .bind(&recipe_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| ServerFnError::new(e.to_string()))?;
+    if exists.is_none() {
+        return Err(ServerFnError::new("Receta no encontrada"));
+    }
+
+    sqlx::query(
+        "INSERT OR IGNORE INTO collection_recipes (collection_id, recipe_id) VALUES (?, ?)",
+    )
+    .bind(&collection_id)
+    .bind(&recipe_id)
+    .execute(&pool)
+    .await
+    .map_err(|e| ServerFnError::new(e.to_string()))?;
+    Ok(())
+}
+
+#[server(prefix = "/fn")]
+pub async fn remove_recipe_from_collection_fn(
+    collection_id: String,
+    recipe_id: String,
+) -> Result<(), ServerFnError> {
+    let user = ssr_helpers::require_user()?;
+    let pool = ssr_helpers::pool()?;
+    ssr_helpers::ensure_owned_collection(&pool, &collection_id, &user.id).await?;
+
+    sqlx::query("DELETE FROM collection_recipes WHERE collection_id = ? AND recipe_id = ?")
+        .bind(&collection_id)
+        .bind(recipe_id.trim())
+        .execute(&pool)
+        .await
+        .map_err(|e| ServerFnError::new(e.to_string()))?;
+    Ok(())
 }
 
 #[server(prefix = "/fn")]

@@ -81,13 +81,19 @@ pub async fn list_collections(
         let is_public: i64 = row.try_get("is_public")?;
         let created_at: String = row.try_get("created_at")?;
         let updated_at: String = row.try_get("updated_at")?;
+        let recipe_ids: Vec<String> = sqlx::query_scalar(
+            "SELECT recipe_id FROM collection_recipes WHERE collection_id = ? ORDER BY recipe_id ASC",
+        )
+        .bind(&id)
+        .fetch_all(&state.pool)
+        .await?;
         out.push(Collection {
             id,
             user_id: row.try_get("user_id")?,
             name: row.try_get("name")?,
             description: row.try_get("description")?,
             is_public: is_public != 0,
-            recipe_ids: Vec::new(),
+            recipe_ids,
             created_at: parse_dt(&created_at),
             updated_at: parse_dt(&updated_at),
         });
