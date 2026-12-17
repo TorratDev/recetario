@@ -1,11 +1,13 @@
 use std::collections::HashSet;
 
 use leptos::prelude::*;
+use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_params_map};
 use recetario_core::Difficulty;
 
 use crate::server_fns::{
-    add_recipe_to_shopping_list_fn, create_share_link_fn, delete_recipe_fn, get_recipe_fn,
+    add_recipe_to_collection_fn, add_recipe_to_shopping_list_fn, create_share_link_fn,
+    delete_recipe_fn, get_recipe_fn, list_collections_fn, remove_recipe_from_collection_fn,
 };
 use crate::CurrentUserResource;
 
@@ -53,6 +55,54 @@ pub fn RecipeDetailPage() -> AnyView {
     let (selected_ing_indices, set_selected_ing_indices) = signal(HashSet::<usize>::new());
     let (status_msg, set_status_msg) = signal(Option::<String>::None);
     let (share_url, set_share_url) = signal(Option::<String>::None);
+    let (show_collections, set_show_collections) = signal(false);
+    let (collections_tick, set_collections_tick) = signal(0_u32);
+
+    let user_collections = Resource::new(
+        move || {
+            let logged_in = matches!(current_user.get(), Some(Ok(Some(_))));
+            (logged_in, collections_tick.get())
+        },
+        |(logged_in, _)| async move {
+            if logged_in {
+                list_collections_fn().await
+            } else {
+                Ok(Vec::new())
+            }
+        },
+    );
+
+    let toggle_collection_action = Action::new(
+        move |(cid, cname, rid, add): &(String, String, String, bool)| {
+            let cid = cid.clone();
+            let cname = cname.clone();
+            let rid = rid.clone();
+            let add = *add;
+            async move {
+                if add {
+                    add_recipe_to_collection_fn(cid, rid)
+                        .await
+                        .map(|()| format!("Añadida a «{cname}»."))
+                } else {
+                    remove_recipe_from_collection_fn(cid, rid)
+                        .await
+                        .map(|()| format!("Quitada de «{cname}»."))
+                }
+            }
+        },
+    );
+
+    Effect::new(move |_| {
+        if let Some(res) = toggle_collection_action.value().get() {
+            match res {
+                Ok(msg) => {
+                    set_status_msg.set(Some(msg));
+                    set_collections_tick.update(|n| *n += 1);
+                }
+                Err(e) => set_status_msg.set(Some(format!("Error: {e}"))),
+            }
+        }
+    });
 
     let add_shop_action = Action::new(move |(rid, names): &(String, Vec<String>)| {
         let rid = rid.clone();
@@ -123,6 +173,7 @@ pub fn RecipeDetailPage() -> AnyView {
                                 let r_id_shop = r.id.clone();
                                 let r_id_share = r.id.clone();
                                 let r_id_del = r.id.clone();
+                                let r_id_col = r.id.clone();
                                 let inst_len = r.instructions.len();
                                 let instructions_for_cook = r.instructions.clone();
 
@@ -151,6 +202,20 @@ pub fn RecipeDetailPage() -> AnyView {
                                                 >
                                                     {move || if cook_mode.get() { "Salir del modo cocina" } else { "Modo cocina" }}
                                                 </button>
+                                                <Suspense fallback=|| ()>
+                                                    {move || match current_user.get() {
+                                                        Some(Ok(Some(_))) => view! {
+                                                            <button
+                                                                type="button"
+                                                                class="btn btn-outline"
+                                                                on:click=move |_| set_show_collections.update(|v| *v = !*v)
+                                                            >
+                                                                "Colecciones"
+                                                            </button>
+                                                        }.into_any(),
+                                                        _ => ().into_any(),
+                                                    }}
+                                                </Suspense>
                                                 {if r.is_owner {
                                                     view! {
                                                         <button
@@ -206,6 +271,71 @@ pub fn RecipeDetailPage() -> AnyView {
                                             <p class="success-text" style="margin:0.85rem 0 0;">{msg}</p>
                                         })}
                                     </header>
+
+                                    {move || if show_collections.get() {
+                                        let r_id_col = r_id_col.clone();
+                                        view! {
+                                            <section class="surface-panel collection-picker" aria-label="Guardar en colecciones">
+                                                <div class="panel-head" style="margin-bottom:0.75rem;">
+                                                    <h2 style="font-size:1.1rem;">"Guardar en colección"</h2>
+                                                    <button
+                                                        type="button"
+                                                        class="text-btn"
+                                                        on:click=move |_| set_show_collections.set(false)
+                                                    >
+                                                        "Cerrar"
+                                                    </button>
+                                                </div>
+                                                <Suspense fallback=move || view! { <p class="muted" style="margin:0;">"Cargando colecciones..."</p> }>
+                                                    {move || {
+                                                        let r_id_col = r_id_col.clone();
+                                                        user_collections.get().map(|res| match res {
+                                                            Ok(list) if list.is_empty() => view! {
+                                                                <p class="muted" style="margin:0;">
+                                                                    "Aún no tienes colecciones. "
+                                                                    <A href="/collections" attr:class="text-link">"Crear colección"</A>
+                                                                </p>
+                                                            }.into_any(),
+                                                            Ok(list) => view! {
+                                                                <div class="collection-picker-list">
+                                                                    {list.into_iter().map(|c| {
+                                                                        let cid = c.id.clone();
+                                                                        let cname = c.name.clone();
+                                                                        let rid = r_id_col.clone();
+                                                                        let is_member = c.recipe_ids.contains(&rid);
+                                                                        view! {
+                                                                            <label class="collection-picker-item">
+                                                                                <input
+                                                                                    type="checkbox"
+                                                                                    prop:checked=is_member
+                                                                                    disabled=move || toggle_collection_action.pending().get()
+                                                                                    on:change=move |_| {
+                                                                                        toggle_collection_action.dispatch((
+                                                                                            cid.clone(),
+                                                                                            cname.clone(),
+                                                                                            rid.clone(),
+                                                                                            !is_member,
+                                                                                        ));
+                                                                                    }
+                                                                                />
+                                                                                <span>{c.name}</span>
+                                                                                <span class="muted text-sm">{if c.is_public { "Pública" } else { "Privada" }}</span>
+                                                                            </label>
+                                                                        }
+                                                                    }).collect_view()}
+                                                                </div>
+                                                            }.into_any(),
+                                                            Err(e) => view! {
+                                                                <p class="error-text" style="margin:0;">{format!("Error al cargar colecciones: {e}")}</p>
+                                                            }.into_any(),
+                                                        })
+                                                    }}
+                                                </Suspense>
+                                            </section>
+                                        }.into_any()
+                                    } else {
+                                        ().into_any()
+                                    }}
 
                                     {move || if cook_mode.get() && inst_len > 0 {
                                         let idx = cook_step.get().min(inst_len.saturating_sub(1));

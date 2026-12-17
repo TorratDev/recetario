@@ -134,6 +134,14 @@ pub struct Collection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectionDetail {
+    pub collection: Collection,
+    pub is_owner: bool,
+    #[serde(default)]
+    pub recipes: Vec<RecipeSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UploadInfo {
     pub id: String,
     pub filename: String,
