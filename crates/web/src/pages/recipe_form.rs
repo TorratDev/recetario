@@ -370,13 +370,31 @@ pub fn RecipeFormPage() -> AnyView {
                         <p class="muted prose" style="margin:0 0 1rem;">
                             "Sube una foto de una receta escrita a mano. El modelo local extraerá los ingredientes y pasos para que los revises."
                         </p>
-                        <input
-                            id="ocr-file-input"
-                            type="file"
-                            accept="image/*"
-                            prop:disabled=move || matches!(ocr_state.get(), UploadState::Uploading { .. })
-                            on:change=on_scan_file
-                        />
+                        <div class="file-picker">
+                            <input
+                                id="ocr-file-input"
+                                class="file-picker-input"
+                                type="file"
+                                accept="image/*"
+                                prop:disabled=move || matches!(ocr_state.get(), UploadState::Uploading { .. })
+                                on:change=on_scan_file
+                            />
+                            <label for="ocr-file-input" class="btn file-picker-btn">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                    <polyline points="17 8 12 3 7 8"/>
+                                    <line x1="12" y1="3" x2="12" y2="15"/>
+                                </svg>
+                                <span>
+                                    {move || if matches!(ocr_state.get(), UploadState::Uploading { .. }) {
+                                        "Procesando imagen..."
+                                    } else {
+                                        "Subir foto manuscrita"
+                                    }}
+                                </span>
+                            </label>
+                            <span class="file-picker-hint">"JPG, PNG o WebP"</span>
+                        </div>
                         {move || {
                             let state = ocr_state.get();
                             let msg = match &state {
@@ -398,13 +416,33 @@ pub fn RecipeFormPage() -> AnyView {
                         <p class="muted prose" style="margin:0 0 1rem;">
                             "Opcional. Sube una foto del plato terminado para mostrarla en la tarjeta y en el detalle."
                         </p>
-                        <input
-                            id="cover-file-input"
-                            type="file"
-                            accept="image/*"
-                            prop:disabled=move || matches!(cover_state.get(), UploadState::Uploading { .. })
-                            on:change=on_cover_file
-                        />
+                        <div class="file-picker">
+                            <input
+                                id="cover-file-input"
+                                class="file-picker-input"
+                                type="file"
+                                accept="image/*"
+                                prop:disabled=move || matches!(cover_state.get(), UploadState::Uploading { .. })
+                                on:change=on_cover_file
+                            />
+                            <label for="cover-file-input" class="btn btn-outline file-picker-btn file-picker-btn--secondary">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                                    <circle cx="8.5" cy="8.5" r="1.5"/>
+                                    <polyline points="21 15 16 10 5 21"/>
+                                </svg>
+                                <span>
+                                    {move || if matches!(cover_state.get(), UploadState::Uploading { .. }) {
+                                        "Subiendo foto..."
+                                    } else if image_url.get().is_some() {
+                                        "Cambiar foto"
+                                    } else {
+                                        "Seleccionar foto"
+                                    }}
+                                </span>
+                            </label>
+                            <span class="file-picker-hint">"JPG, PNG o WebP"</span>
+                        </div>
                         {move || {
                             let state = cover_state.get();
                             let msg = match &state {

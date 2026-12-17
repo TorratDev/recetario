@@ -907,6 +907,65 @@ p, li {
   margin-bottom: 0.35rem;
 }
 
+.file-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.file-picker-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.file-picker-btn {
+  margin: 0;
+}
+
+.file-picker-btn svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.file-picker-btn--secondary {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.file-picker-btn--secondary:hover {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.file-picker-input:focus-visible + .file-picker-btn {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.file-picker-input:disabled + .file-picker-btn {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+  transform: none;
+}
+
+.file-picker-hint {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
 .upload-preview {
   display: flex;
   align-items: center;
