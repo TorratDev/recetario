@@ -126,6 +126,7 @@ impl DesktopStore {
         let req = AddRecipeToShoppingListRequest {
             recipe_id: recipe.id.clone(),
             target_servings: Some(self.target_servings),
+            ingredient_names: None,
         };
         match self.client.add_recipe_to_shopping_list(&req).await {
             Ok(added) => {

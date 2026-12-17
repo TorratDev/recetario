@@ -319,6 +319,8 @@ pub struct AddRecipeToShoppingListRequest {
     pub recipe_id: String,
     #[serde(default)]
     pub target_servings: Option<i32>,
+    #[serde(default)]
+    pub ingredient_names: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

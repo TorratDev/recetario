@@ -834,6 +834,65 @@ p, li {
   white-space: nowrap;
 }
 
+.ingredient-row--selectable {
+  cursor: pointer;
+}
+
+.ingredient-row-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.ingredient-check {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.shop-picker-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.shop-picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.text-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.text-btn:hover {
+  color: var(--accent-hover);
+}
+
+.shop-picker-actions {
+  display: flex;
+  gap: 0.65rem;
+}
+
+.shop-picker-actions .btn:first-child {
+  flex: 1;
+}
+
 .instructions-panel h2 {
   margin-bottom: 1.25rem;
 }
