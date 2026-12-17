@@ -230,6 +230,50 @@ async fn format_http_upload_error(resp: gloo_net::http::Response, fallback_prefi
     }
 }
 
+fn with_form_owner<T>(form_owner: StoredValue<Option<Owner>>, f: impl FnOnce() -> T) -> T {
+    form_owner.with_value(|owner| match owner {
+        Some(o) => o.with(f),
+        None => f(),
+    })
+}
+
+fn build_draft_rows(
+    form_owner: StoredValue<Option<Owner>>,
+    ingredients: &[(String, String, String, String)],
+    instructions: &[(String, String)],
+    mut alloc_row_id: impl FnMut() -> usize,
+) -> (Vec<IngredientRow>, Vec<InstructionRow>) {
+    with_form_owner(form_owner, || {
+        let ing_rows = if ingredients.is_empty() {
+            vec![IngredientRow::new(alloc_row_id())]
+        } else {
+            ingredients
+                .iter()
+                .map(|(n, q, u, a)| {
+                    IngredientRow::with_values(
+                        alloc_row_id(),
+                        n.clone(),
+                        q.clone(),
+                        u.clone(),
+                        a.clone(),
+                    )
+                })
+                .collect()
+        };
+
+        let inst_rows = if instructions.is_empty() {
+            vec![InstructionRow::new(alloc_row_id())]
+        } else {
+            instructions
+                .iter()
+                .map(|(t, d)| InstructionRow::with_values(alloc_row_id(), t.clone(), d.clone()))
+                .collect()
+        };
+
+        (ing_rows, inst_rows)
+    })
+}
+
 #[component]
 pub fn RecipeFormPage() -> AnyView {
     use_auth_guard();
@@ -251,6 +295,7 @@ pub fn RecipeFormPage() -> AnyView {
     let (submitting, set_submitting) = signal(false);
     let (error_msg, set_error_msg) = signal(Option::<String>::None);
 
+    let form_owner = StoredValue::new(Owner::current());
     let next_row_id = StoredValue::new(2_usize);
     let alloc_row_id = move || {
         let mut id = 0;
@@ -316,35 +361,14 @@ pub fn RecipeFormPage() -> AnyView {
         set_image_url.set(draft.image_url.clone());
         _set_scan_upload_id.set(draft.source_scan_upload_id.clone());
 
-        if draft.ingredients.is_empty() {
-            set_ingredients.set(vec![IngredientRow::new(alloc_row_id())]);
-        } else {
-            let rows = draft
-                .ingredients
-                .iter()
-                .map(|(n, q, u, a)| {
-                    IngredientRow::with_values(
-                        alloc_row_id(),
-                        n.clone(),
-                        q.clone(),
-                        u.clone(),
-                        a.clone(),
-                    )
-                })
-                .collect();
-            set_ingredients.set(rows);
-        }
-
-        if draft.instructions.is_empty() {
-            set_instructions.set(vec![InstructionRow::new(alloc_row_id())]);
-        } else {
-            let rows = draft
-                .instructions
-                .iter()
-                .map(|(t, d)| InstructionRow::with_values(alloc_row_id(), t.clone(), d.clone()))
-                .collect();
-            set_instructions.set(rows);
-        }
+        let (ing_rows, inst_rows) = build_draft_rows(
+            form_owner,
+            &draft.ingredients,
+            &draft.instructions,
+            alloc_row_id,
+        );
+        set_ingredients.set(ing_rows);
+        set_instructions.set(inst_rows);
     };
 
     let sync_active_draft = move || {
@@ -357,6 +381,9 @@ pub fn RecipeFormPage() -> AnyView {
     };
 
     let select_draft = move |idx: usize| {
+        if idx == active_draft_idx.get_untracked() {
+            return;
+        }
         sync_active_draft();
         let maybe_target = batch_drafts.with_untracked(|d| d.get(idx).cloned());
         if let Some(target) = maybe_target {
@@ -623,89 +650,99 @@ pub fn RecipeFormPage() -> AnyView {
                         }}
                     </div>
 
-                    {move || {
-                        let drafts = batch_drafts.get();
-                        if drafts.is_empty() {
-                            return view! { <span></span> }.into_any();
-                        }
-                        let total = drafts.len();
-                        let selected_count = drafts.iter().filter(|d| d.included).count();
-                        let current_idx = active_draft_idx.get();
-                        let current_title = title.get();
-
-                        view! {
-                            <div class="batch-drafts-panel" id="batch-drafts-panel">
-                                <div class="batch-drafts-header">
-                                    <div>
-                                        <strong>{format!("Lote detectado: {total} recetas")}</strong>
-                                        <span class="muted" style="margin-left:0.5rem;">
-                                            {format!("({selected_count} seleccionadas para guardar)")}
-                                        </span>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        class="btn btn-outline"
-                                        on:click=move |_| {
-                                            batch_drafts.set(Vec::new());
-                                            active_draft_idx.set(0);
-                                        }
-                                    >
-                                        "Descartar lote"
-                                    </button>
+                    <Show when=move || batch_drafts.with(|d| !d.is_empty())>
+                        <div class="batch-drafts-panel" id="batch-drafts-panel">
+                            <div class="batch-drafts-header">
+                                <div>
+                                    <strong>
+                                        {move || {
+                                            let total = batch_drafts.with(Vec::len);
+                                            format!("Lote detectado: {total} recetas")
+                                        }}
+                                    </strong>
+                                    <span class="muted" style="margin-left:0.5rem;">
+                                        {move || {
+                                            let selected_count = batch_drafts
+                                                .with(|d| d.iter().filter(|x| x.included).count());
+                                            format!("({selected_count} seleccionadas para guardar)")
+                                        }}
+                                    </span>
                                 </div>
-                                <div class="batch-drafts-list">
-                                    {drafts
-                                        .into_iter()
-                                        .enumerate()
-                                        .map(|(idx, d)| {
-                                            let is_active = idx == current_idx;
-                                            let raw_title = if is_active {
-                                                current_title.clone()
-                                            } else {
-                                                d.title.clone()
-                                            };
-                                            let label = if raw_title.trim().is_empty() {
-                                                format!("{}. Sin título", idx + 1)
-                                            } else {
-                                                format!("{}. {}", idx + 1, raw_title.trim())
-                                            };
-                                            let chip_class = match (is_active, d.included) {
+                                <button
+                                    type="button"
+                                    class="btn btn-outline"
+                                    on:click=move |_| {
+                                        batch_drafts.set(Vec::new());
+                                        active_draft_idx.set(0);
+                                    }
+                                >
+                                    "Descartar lote"
+                                </button>
+                            </div>
+                            <div class="batch-drafts-list">
+                                <For
+                                    each=move || 0..batch_drafts.with(Vec::len)
+                                    key=|idx| *idx
+                                    children=move |idx| {
+                                        let is_included = move || {
+                                            batch_drafts
+                                                .with(|d| d.get(idx).map(|x| x.included).unwrap_or(false))
+                                        };
+                                        let chip_class = move || {
+                                            let is_active = active_draft_idx.get() == idx;
+                                            match (is_active, is_included()) {
                                                 (true, true) => "batch-draft-chip batch-draft-chip--active",
                                                 (true, false) => "batch-draft-chip batch-draft-chip--active batch-draft-chip--excluded",
                                                 (false, true) => "batch-draft-chip",
                                                 (false, false) => "batch-draft-chip batch-draft-chip--excluded",
-                                            };
-                                            view! {
-                                                <div class=chip_class>
-                                                    <input
-                                                        type="checkbox"
-                                                        aria-label=format!("Incluir receta {}", idx + 1)
-                                                        prop:checked=d.included
-                                                        on:change=move |ev| {
-                                                            let checked = event_target_checked(&ev);
-                                                            batch_drafts.update(|list| {
-                                                                if let Some(item) = list.get_mut(idx) {
-                                                                    item.included = checked;
-                                                                }
-                                                            });
-                                                        }
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        class="batch-draft-tab-btn"
-                                                        on:click=move |_| select_draft(idx)
-                                                    >
-                                                        {label}
-                                                    </button>
-                                                </div>
                                             }
-                                        })
-                                        .collect::<Vec<_>>()}
-                                </div>
+                                        };
+                                        let label = move || {
+                                            let raw_title = if active_draft_idx.get() == idx {
+                                                title.get()
+                                            } else {
+                                                batch_drafts.with(|d| {
+                                                    d.get(idx)
+                                                        .map(|x| x.title.clone())
+                                                        .unwrap_or_default()
+                                                })
+                                            };
+                                            if raw_title.trim().is_empty() {
+                                                format!("{}. Sin título", idx + 1)
+                                            } else {
+                                                format!("{}. {}", idx + 1, raw_title.trim())
+                                            }
+                                        };
+
+                                        view! {
+                                            <div class=chip_class>
+                                                <input
+                                                    type="checkbox"
+                                                    aria-label=format!("Incluir receta {}", idx + 1)
+                                                    prop:checked=is_included
+                                                    on:change=move |ev| {
+                                                        let checked = event_target_checked(&ev);
+                                                        batch_drafts.update(|list| {
+                                                            if let Some(item) = list.get_mut(idx) {
+                                                                item.included = checked;
+                                                            }
+                                                        });
+                                                    }
+                                                />
+                                                <button
+                                                    type="button"
+                                                    class="batch-draft-tab-btn"
+                                                    on:click=move |_| select_draft(idx)
+                                                >
+                                                    {label}
+                                                </button>
+                                            </div>
+                                        }
+                                    }
+                                />
                             </div>
-                        }
-                        .into_any()
-                    }}
+                        </div>
+                    </Show>
 
                     <div
                         class="upload-zone"
@@ -1036,4 +1073,47 @@ pub fn RecipeFormPage() -> AnyView {
         </div>
     }
     .into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draft_rows_survive_child_owner_cleanup() {
+        let form_owner = Owner::new();
+        let stored_form_owner = form_owner.with(|| StoredValue::new(Owner::current()));
+        let child_owner = form_owner.with(Owner::new);
+
+        let mut next_id = 0usize;
+        let alloc = || {
+            let id = next_id;
+            next_id += 1;
+            id
+        };
+
+        let ingredients = vec![(
+            "Harina".to_string(),
+            "200".to_string(),
+            "g".to_string(),
+            "200 g".to_string(),
+        )];
+        let instructions = vec![("Hornear".to_string(), "30".to_string())];
+
+        let (ing_rows, inst_rows) = child_owner.with(|| {
+            build_draft_rows(stored_form_owner, &ingredients, &instructions, alloc)
+        });
+
+        drop(child_owner);
+
+        assert_eq!(ing_rows.len(), 1);
+        assert_eq!(ing_rows[0].name.get(), "Harina");
+        assert_eq!(ing_rows[0].quantity.get(), "200");
+        assert_eq!(ing_rows[0].unit.get(), "g");
+        assert_eq!(ing_rows[0].amount_text.get(), "200 g");
+
+        assert_eq!(inst_rows.len(), 1);
+        assert_eq!(inst_rows[0].text.get(), "Hornear");
+        assert_eq!(inst_rows[0].duration_minutes.get(), "30");
+    }
 }
