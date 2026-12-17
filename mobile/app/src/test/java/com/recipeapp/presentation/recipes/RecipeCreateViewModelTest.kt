@@ -118,9 +118,68 @@ class RecipeCreateViewModelTest {
         )
     }
 
+    @Test
+    fun scanHandwrittenPhoto_multipleDraftsAllowsSwitchingTogglingAndBatchSave() = runTest {
+        val r1 = NewRecipe(
+            title = "Gazpacho",
+            description = "Frío",
+            cookTime = 0,
+            servings = 4
+        )
+        val r2 = NewRecipe(
+            title = "Salmorejo",
+            description = "Cremoso",
+            cookTime = 0,
+            servings = 4
+        )
+        val draft = OcrRecipeDraft(
+            draft = r1,
+            drafts = listOf(r1, r2),
+            sourceScanUploadId = "upload-multi",
+            scanUrl = "/uploads/upload-multi"
+        )
+        val repo = FakeRecipeRepository(
+            scanResult = UiResult.Success(draft),
+            batchResult = UiResult.Success(
+                listOf(
+                    Recipe(id = "id-1", userId = "u1", isOwner = true, title = "Gazpacho editado", description = "Frío"),
+                    Recipe(id = "id-2", userId = "u1", isOwner = true, title = "Salmorejo", description = "Cremoso")
+                )
+            )
+        )
+        val viewModel = RecipeCreateViewModel(repo)
+
+        viewModel.scanHandwrittenPhoto(byteArrayOf(1, 2, 3), "image/jpeg", "hoja.jpg")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.isBatchMode)
+        assertEquals(2, viewModel.uiState.value.batchDrafts.size)
+        assertEquals("Gazpacho", viewModel.uiState.value.title)
+
+        viewModel.onTitleChange("Gazpacho editado")
+        viewModel.selectDraft(1)
+        assertEquals("Salmorejo", viewModel.uiState.value.title)
+
+        viewModel.toggleDraftIncluded(0)
+        assertEquals(1, viewModel.uiState.value.selectedBatchCount)
+        viewModel.toggleDraftIncluded(0)
+        assertEquals(2, viewModel.uiState.value.selectedBatchCount)
+
+        viewModel.save()
+        advanceUntilIdle()
+
+        assertEquals(2, repo.lastBatchSaved?.size)
+        assertEquals("Gazpacho editado", repo.lastBatchSaved?.get(0)?.title)
+        assertEquals("Salmorejo", repo.lastBatchSaved?.get(1)?.title)
+        assertEquals(2, viewModel.uiState.value.createdBatchCount)
+    }
+
     private class FakeRecipeRepository(
-        private val scanResult: UiResult<OcrRecipeDraft>
+        private val scanResult: UiResult<OcrRecipeDraft>,
+        private val batchResult: UiResult<List<Recipe>> = UiResult.Error("Not implemented")
     ) : RecipeRepository {
+        var lastBatchSaved: List<NewRecipe>? = null
+
         override suspend fun getRecipes(
             search: String?,
             limit: Int,
@@ -132,6 +191,11 @@ class RecipeCreateViewModelTest {
 
         override suspend fun createRecipe(recipe: NewRecipe): UiResult<Recipe> =
             UiResult.Error("Not implemented")
+
+        override suspend fun createRecipesBatch(recipes: List<NewRecipe>): UiResult<List<Recipe>> {
+            lastBatchSaved = recipes
+            return batchResult
+        }
 
         override suspend fun scanHandwrittenRecipe(
             imageBytes: ByteArray,

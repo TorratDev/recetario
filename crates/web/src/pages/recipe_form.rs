@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
 use recetario_core::{CreateRecipeRequest, Difficulty, NewIngredient, NewInstruction};
 
-use crate::server_fns::create_recipe_fn;
+use crate::server_fns::{create_recipe_fn, create_recipes_batch_fn};
 use crate::use_auth_guard;
 
 #[derive(Clone, Debug)]
@@ -25,7 +25,6 @@ impl IngredientRow {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
     fn with_values(
         id: usize,
         name: String,
@@ -59,12 +58,120 @@ impl InstructionRow {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
     fn with_values(id: usize, text: String, duration_minutes: String) -> Self {
         Self {
             id,
             text: RwSignal::new(text),
             duration_minutes: RwSignal::new(duration_minutes),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct EditableDraft {
+    title: String,
+    description: String,
+    prep_time: String,
+    cook_time: String,
+    servings: String,
+    difficulty: String,
+    category: String,
+    cuisine: String,
+    tags_input: String,
+    image_url: Option<String>,
+    source_scan_upload_id: Option<String>,
+    ingredients: Vec<(String, String, String, String)>,
+    instructions: Vec<(String, String)>,
+    included: bool,
+}
+
+impl EditableDraft {
+    #[cfg(target_arch = "wasm32")]
+    fn from_create_request(req: CreateRecipeRequest) -> Self {
+        Self {
+            title: req.title,
+            description: req.description,
+            prep_time: req.prep_time.to_string(),
+            cook_time: req.cook_time.to_string(),
+            servings: req.servings.max(1).to_string(),
+            difficulty: req.difficulty.as_str().to_string(),
+            category: req.category,
+            cuisine: req.cuisine,
+            tags_input: req.tags.join(", "),
+            image_url: req.image_url,
+            source_scan_upload_id: req.source_scan_upload_id,
+            ingredients: req
+                .ingredients
+                .into_iter()
+                .map(|i| {
+                    (
+                        i.name,
+                        i.quantity.map(|q| q.to_string()).unwrap_or_default(),
+                        i.unit,
+                        i.amount_text,
+                    )
+                })
+                .collect(),
+            instructions: req
+                .instructions
+                .into_iter()
+                .map(|s| {
+                    (
+                        s.text,
+                        s.duration_minutes.map(|m| m.to_string()).unwrap_or_default(),
+                    )
+                })
+                .collect(),
+            included: true,
+        }
+    }
+
+    fn to_create_request(&self) -> CreateRecipeRequest {
+        let parsed_ings = self
+            .ingredients
+            .iter()
+            .filter(|(name, _, _, _)| !name.trim().is_empty())
+            .map(|(name, qty, unit, amount_text)| NewIngredient {
+                name: name.clone(),
+                quantity: qty.trim().parse::<f64>().ok(),
+                unit: unit.clone(),
+                amount_text: amount_text.clone(),
+                notes: None,
+            })
+            .collect();
+
+        let parsed_insts = self
+            .instructions
+            .iter()
+            .filter(|(text, _)| !text.trim().is_empty())
+            .map(|(text, dur)| NewInstruction {
+                text: text.clone(),
+                duration_minutes: dur.trim().parse::<i32>().ok(),
+                temperature: None,
+            })
+            .collect();
+
+        let tags = self
+            .tags_input
+            .split(',')
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+
+        CreateRecipeRequest {
+            title: self.title.clone(),
+            description: self.description.clone(),
+            prep_time: self.prep_time.trim().parse().unwrap_or(0),
+            cook_time: self.cook_time.trim().parse().unwrap_or(0),
+            servings: self.servings.trim().parse().unwrap_or(1).max(1),
+            difficulty: Difficulty::parse(&self.difficulty).unwrap_or(Difficulty::Medium),
+            category: self.category.clone(),
+            cuisine: self.cuisine.clone(),
+            image_url: self.image_url.clone(),
+            source_scan_upload_id: self.source_scan_upload_id.clone(),
+            ingredients: parsed_ings,
+            instructions: parsed_insts,
+            tags,
         }
     }
 }
@@ -156,17 +263,146 @@ pub fn RecipeFormPage() -> AnyView {
 
     let (ingredients, set_ingredients) = signal(vec![IngredientRow::new(0)]);
     let (instructions, set_instructions) = signal(vec![InstructionRow::new(1)]);
+    let batch_drafts: RwSignal<Vec<EditableDraft>> = RwSignal::new(Vec::new());
+    let active_draft_idx: RwSignal<usize> = RwSignal::new(0);
+
+    let snapshot_form = move |included: bool| -> EditableDraft {
+        let ings = ingredients
+            .get_untracked()
+            .into_iter()
+            .map(|r| {
+                (
+                    r.name.get_untracked(),
+                    r.quantity.get_untracked(),
+                    r.unit.get_untracked(),
+                    r.amount_text.get_untracked(),
+                )
+            })
+            .collect();
+        let insts = instructions
+            .get_untracked()
+            .into_iter()
+            .map(|r| (r.text.get_untracked(), r.duration_minutes.get_untracked()))
+            .collect();
+
+        EditableDraft {
+            title: title.get_untracked(),
+            description: description.get_untracked(),
+            prep_time: prep_time.get_untracked(),
+            cook_time: cook_time.get_untracked(),
+            servings: servings.get_untracked(),
+            difficulty: difficulty.get_untracked(),
+            category: category.get_untracked(),
+            cuisine: cuisine.get_untracked(),
+            tags_input: tags_input.get_untracked(),
+            image_url: image_url.get_untracked(),
+            source_scan_upload_id: scan_upload_id.get_untracked(),
+            ingredients: ings,
+            instructions: insts,
+            included,
+        }
+    };
+
+    let load_draft_into_form = move |draft: &EditableDraft| {
+        set_title.set(draft.title.clone());
+        set_description.set(draft.description.clone());
+        set_prep_time.set(draft.prep_time.clone());
+        set_cook_time.set(draft.cook_time.clone());
+        set_servings.set(draft.servings.clone());
+        set_difficulty.set(draft.difficulty.clone());
+        set_category.set(draft.category.clone());
+        set_cuisine.set(draft.cuisine.clone());
+        set_tags_input.set(draft.tags_input.clone());
+        set_image_url.set(draft.image_url.clone());
+        _set_scan_upload_id.set(draft.source_scan_upload_id.clone());
+
+        if draft.ingredients.is_empty() {
+            set_ingredients.set(vec![IngredientRow::new(alloc_row_id())]);
+        } else {
+            let rows = draft
+                .ingredients
+                .iter()
+                .map(|(n, q, u, a)| {
+                    IngredientRow::with_values(
+                        alloc_row_id(),
+                        n.clone(),
+                        q.clone(),
+                        u.clone(),
+                        a.clone(),
+                    )
+                })
+                .collect();
+            set_ingredients.set(rows);
+        }
+
+        if draft.instructions.is_empty() {
+            set_instructions.set(vec![InstructionRow::new(alloc_row_id())]);
+        } else {
+            let rows = draft
+                .instructions
+                .iter()
+                .map(|(t, d)| InstructionRow::with_values(alloc_row_id(), t.clone(), d.clone()))
+                .collect();
+            set_instructions.set(rows);
+        }
+    };
+
+    let sync_active_draft = move || {
+        let idx = active_draft_idx.get_untracked();
+        batch_drafts.update(|drafts| {
+            if let Some(slot) = drafts.get_mut(idx) {
+                *slot = snapshot_form(slot.included);
+            }
+        });
+    };
+
+    let select_draft = move |idx: usize| {
+        sync_active_draft();
+        let maybe_target = batch_drafts.with_untracked(|d| d.get(idx).cloned());
+        if let Some(target) = maybe_target {
+            active_draft_idx.set(idx);
+            load_draft_into_form(&target);
+            set_error_msg.set(None);
+        }
+    };
 
     let create_action = Action::new(move |req: &CreateRecipeRequest| {
         let req = req.clone();
         async move { create_recipe_fn(req).await }
     });
 
+    let batch_create_action = Action::new(move |reqs: &Vec<CreateRecipeRequest>| {
+        let reqs = reqs.clone();
+        async move { create_recipes_batch_fn(reqs).await }
+    });
+
+    let navigate_batch = navigate.clone();
     Effect::new(move |_| {
         if let Some(res) = create_action.value().get() {
             match res {
                 Ok(created) => {
                     navigate(&format!("/recipes/{}", created.id), Default::default());
+                }
+                Err(e) => {
+                    set_submitting.set(false);
+                    set_error_msg.set(Some(e.to_string()));
+                }
+            }
+        }
+    });
+
+    Effect::new(move |_| {
+        if let Some(res) = batch_create_action.value().get() {
+            match res {
+                Ok(created) => {
+                    if created.len() == 1 {
+                        navigate_batch(
+                            &format!("/recipes/{}", created[0].id),
+                            Default::default(),
+                        );
+                    } else {
+                        navigate_batch("/recipes", Default::default());
+                    }
                 }
                 Err(e) => {
                     set_submitting.set(false);
@@ -215,56 +451,36 @@ pub fn RecipeFormPage() -> AnyView {
             match resp {
                 Ok(r) if r.ok() => match r.json::<OcrRecipeDraftResponse>().await {
                     Ok(ocr) => {
-                        let d = ocr.draft;
-                        let ing_count = d.ingredients.len();
-                        let step_count = d.instructions.len();
-                        set_title.set(d.title);
-                        set_description.set(d.description);
-                        set_prep_time.set(d.prep_time.to_string());
-                        set_cook_time.set(d.cook_time.to_string());
-                        set_servings.set(d.servings.max(1).to_string());
-                        set_difficulty.set(d.difficulty.as_str().to_string());
-                        set_category.set(d.category);
-                        set_cuisine.set(d.cuisine);
-                        set_tags_input.set(d.tags.join(", "));
-                        _set_scan_upload_id.set(Some(ocr.source_scan_upload_id));
-                        if !d.ingredients.is_empty() {
-                            let rows = d
-                                .ingredients
+                        let drafts = ocr.into_drafts();
+                        if drafts.len() > 1 {
+                            let count = drafts.len();
+                            let editable: Vec<EditableDraft> = drafts
                                 .into_iter()
-                                .map(|i| {
-                                    IngredientRow::with_values(
-                                        alloc_row_id(),
-                                        i.name,
-                                        i.quantity.map(|q| q.to_string()).unwrap_or_default(),
-                                        i.unit,
-                                        i.amount_text,
-                                    )
-                                })
+                                .map(EditableDraft::from_create_request)
                                 .collect();
-                            set_ingredients.set(rows);
+                            if let Some(first) = editable.first() {
+                                load_draft_into_form(first);
+                            }
+                            active_draft_idx.set(0);
+                            batch_drafts.set(editable);
+                            _set_ocr_state.set(UploadState::Success {
+                                message: format!(
+                                    "Se detectaron {count} recetas en la imagen. Revísalas usando las pestañas y pulsa Guardar."
+                                ),
+                            });
+                        } else if let Some(single) = drafts.into_iter().next() {
+                            batch_drafts.set(Vec::new());
+                            active_draft_idx.set(0);
+                            let ing_count = single.ingredients.len();
+                            let step_count = single.instructions.len();
+                            let editable = EditableDraft::from_create_request(single);
+                            load_draft_into_form(&editable);
+                            _set_ocr_state.set(UploadState::Success {
+                                message: format!(
+                                    "Imagen procesada correctamente ({ing_count} ingredientes, {step_count} pasos). Revisa los datos y pulsa Guardar receta."
+                                ),
+                            });
                         }
-                        if !d.instructions.is_empty() {
-                            let rows = d
-                                .instructions
-                                .into_iter()
-                                .map(|s| {
-                                    InstructionRow::with_values(
-                                        alloc_row_id(),
-                                        s.text,
-                                        s.duration_minutes
-                                            .map(|m| m.to_string())
-                                            .unwrap_or_default(),
-                                    )
-                                })
-                                .collect();
-                            set_instructions.set(rows);
-                        }
-                        _set_ocr_state.set(UploadState::Success {
-                            message: format!(
-                                "Imagen procesada correctamente ({ing_count} ingredientes, {step_count} pasos). Revisa los datos y pulsa Guardar receta."
-                            ),
-                        });
                     }
                     Err(e) => _set_ocr_state.set(UploadState::Error {
                         message: format!("Error al leer respuesta OCR: {e}"),
@@ -368,7 +584,7 @@ pub fn RecipeFormPage() -> AnyView {
                     >
                         <h2>"Digitalizar receta manuscrita"</h2>
                         <p class="muted prose" style="margin:0 0 1rem;">
-                            "Sube una foto de una receta escrita a mano. El modelo local extraerá los ingredientes y pasos para que los revises."
+                            "Sube una foto con una o varias recetas escritas a mano o impresas. El modelo local extraerá los ingredientes y pasos para que los revises y guardes."
                         </p>
                         <input
                             id="ocr-file-input"
@@ -388,6 +604,90 @@ pub fn RecipeFormPage() -> AnyView {
                             render_upload_status(state, &msg)
                         }}
                     </div>
+
+                    {move || {
+                        let drafts = batch_drafts.get();
+                        if drafts.is_empty() {
+                            return view! { <span></span> }.into_any();
+                        }
+                        let total = drafts.len();
+                        let selected_count = drafts.iter().filter(|d| d.included).count();
+                        let current_idx = active_draft_idx.get();
+                        let current_title = title.get();
+
+                        view! {
+                            <div class="batch-drafts-panel" id="batch-drafts-panel">
+                                <div class="batch-drafts-header">
+                                    <div>
+                                        <strong>{format!("Lote detectado: {total} recetas")}</strong>
+                                        <span class="muted" style="margin-left:0.5rem;">
+                                            {format!("({selected_count} seleccionadas para guardar)")}
+                                        </span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        class="btn btn-outline"
+                                        on:click=move |_| {
+                                            batch_drafts.set(Vec::new());
+                                            active_draft_idx.set(0);
+                                        }
+                                    >
+                                        "Descartar lote"
+                                    </button>
+                                </div>
+                                <div class="batch-drafts-list">
+                                    {drafts
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(|(idx, d)| {
+                                            let is_active = idx == current_idx;
+                                            let raw_title = if is_active {
+                                                current_title.clone()
+                                            } else {
+                                                d.title.clone()
+                                            };
+                                            let label = if raw_title.trim().is_empty() {
+                                                format!("{}. Sin título", idx + 1)
+                                            } else {
+                                                format!("{}. {}", idx + 1, raw_title.trim())
+                                            };
+                                            let chip_class = match (is_active, d.included) {
+                                                (true, true) => "batch-draft-chip batch-draft-chip--active",
+                                                (true, false) => "batch-draft-chip batch-draft-chip--active batch-draft-chip--excluded",
+                                                (false, true) => "batch-draft-chip",
+                                                (false, false) => "batch-draft-chip batch-draft-chip--excluded",
+                                            };
+                                            view! {
+                                                <div class=chip_class>
+                                                    <input
+                                                        type="checkbox"
+                                                        aria-label=format!("Incluir receta {}", idx + 1)
+                                                        prop:checked=d.included
+                                                        on:change=move |ev| {
+                                                            let checked = event_target_checked(&ev);
+                                                            batch_drafts.update(|list| {
+                                                                if let Some(item) = list.get_mut(idx) {
+                                                                    item.included = checked;
+                                                                }
+                                                            });
+                                                        }
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        class="batch-draft-tab-btn"
+                                                        on:click=move |_| select_draft(idx)
+                                                    >
+                                                        {label}
+                                                    </button>
+                                                </div>
+                                            }
+                                        })
+                                        .collect::<Vec<_>>()}
+                                </div>
+                            </div>
+                        }
+                        .into_any()
+                    }}
 
                     <div
                         class="upload-zone"
@@ -438,60 +738,28 @@ pub fn RecipeFormPage() -> AnyView {
                             return;
                         }
                         set_error_msg.set(None);
+
+                        if batch_drafts.with_untracked(|d| !d.is_empty()) {
+                            sync_active_draft();
+                            let to_create: Vec<CreateRecipeRequest> = batch_drafts.with_untracked(|list| {
+                                list.iter()
+                                    .filter(|d| d.included)
+                                    .map(EditableDraft::to_create_request)
+                                    .collect()
+                            });
+                            if to_create.is_empty() {
+                                set_error_msg.set(Some(
+                                    "Selecciona al menos una receta para guardar.".to_string(),
+                                ));
+                                return;
+                            }
+                            set_submitting.set(true);
+                            batch_create_action.dispatch(to_create);
+                            return;
+                        }
+
                         set_submitting.set(true);
-
-                        let parsed_ings = ingredients
-                            .get_untracked()
-                            .into_iter()
-                            .filter(|r| !r.name.get_untracked().trim().is_empty())
-                            .map(|r| NewIngredient {
-                                name: r.name.get_untracked(),
-                                quantity: r.quantity.get_untracked().trim().parse::<f64>().ok(),
-                                unit: r.unit.get_untracked(),
-                                amount_text: r.amount_text.get_untracked(),
-                                notes: None,
-                            })
-                            .collect();
-
-                        let parsed_insts = instructions
-                            .get_untracked()
-                            .into_iter()
-                            .filter(|r| !r.text.get_untracked().trim().is_empty())
-                            .map(|r| NewInstruction {
-                                text: r.text.get_untracked(),
-                                duration_minutes: r
-                                    .duration_minutes
-                                    .get_untracked()
-                                    .trim()
-                                    .parse::<i32>()
-                                    .ok(),
-                                temperature: None,
-                            })
-                            .collect();
-
-                        let tags = tags_input
-                            .get_untracked()
-                            .split(',')
-                            .map(|t| t.trim().to_string())
-                            .filter(|t| !t.is_empty())
-                            .collect();
-
-                        let req = CreateRecipeRequest {
-                            title: title.get_untracked(),
-                            description: description.get_untracked(),
-                            prep_time: prep_time.get_untracked().trim().parse().unwrap_or(0),
-                            cook_time: cook_time.get_untracked().trim().parse().unwrap_or(0),
-                            servings: servings.get_untracked().trim().parse().unwrap_or(1).max(1),
-                            difficulty: Difficulty::parse(&difficulty.get_untracked())
-                                .unwrap_or(Difficulty::Medium),
-                            category: category.get_untracked(),
-                            cuisine: cuisine.get_untracked(),
-                            image_url: image_url.get_untracked(),
-                            source_scan_upload_id: scan_upload_id.get_untracked(),
-                            ingredients: parsed_ings,
-                            instructions: parsed_insts,
-                            tags,
-                        };
+                        let req = snapshot_form(true).to_create_request();
                         create_action.dispatch(req);
                     }>
                         <div class="field">
@@ -696,15 +964,30 @@ pub fn RecipeFormPage() -> AnyView {
                             <button
                                 type="submit"
                                 class="btn"
-                                prop:disabled=move || submitting.get() || is_uploading()
+                                prop:disabled=move || {
+                                    let drafts = batch_drafts.get();
+                                    let no_selection = !drafts.is_empty()
+                                        && !drafts.iter().any(|d| d.included);
+                                    submitting.get() || is_uploading() || no_selection
+                                }
                             >
                                 {move || {
                                     if submitting.get() {
-                                        "Guardando..."
+                                        "Guardando...".to_string()
                                     } else if is_uploading() {
-                                        "Esperando subida de imagen..."
+                                        "Esperando subida de imagen...".to_string()
                                     } else {
-                                        "Guardar receta"
+                                        let drafts = batch_drafts.get();
+                                        if drafts.is_empty() {
+                                            "Guardar receta".to_string()
+                                        } else {
+                                            let count = drafts.iter().filter(|d| d.included).count();
+                                            if count == 1 {
+                                                "Guardar 1 receta".to_string()
+                                            } else {
+                                                format!("Guardar {count} recetas")
+                                            }
+                                        }
                                     }
                                 }}
                             </button>
