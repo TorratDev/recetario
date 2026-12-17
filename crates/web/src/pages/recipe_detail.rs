@@ -193,8 +193,8 @@ pub fn RecipeDetailPage() -> AnyView {
                                             let scan_href = format!("/uploads/{uid}");
                                             view! {
                                                 <p class="text-sm muted" style="margin:0.85rem 0 0;">
-                                                    "Digitalizada desde nota manuscrita: "
-                                                    <a href=scan_href target="_blank" class="text-link">"Ver foto original"</a>
+                                                    "Digitalizada desde archivo original: "
+                                                    <a href=scan_href target="_blank" class="text-link">"Ver documento original"</a>
                                                 </p>
                                             }
                                         })}

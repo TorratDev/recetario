@@ -218,9 +218,9 @@ async fn format_http_upload_error(resp: gloo_net::http::Response, fallback_prefi
 
     let status = resp.status();
     if status == 401 {
-        "Debes iniciar sesión para subir imágenes.".to_string()
+        "Debes iniciar sesión para subir archivos.".to_string()
     } else if status == 413 {
-        "La imagen supera el límite de 10 MB.".to_string()
+        "El archivo supera el límite permitido.".to_string()
     } else {
         match resp.json::<ApiErrorBody>().await {
             Ok(err) if !err.details.is_empty() => err.details.join(" · "),
@@ -456,7 +456,7 @@ pub fn RecipeFormPage() -> AnyView {
         let filename = file.name();
         if file.size() == 0.0 {
             _set_ocr_state.set(UploadState::Error {
-                message: "La imagen seleccionada está vacía.".to_string(),
+                message: "El archivo seleccionado está vacío.".to_string(),
             });
             input.set_value("");
             return;
@@ -492,7 +492,7 @@ pub fn RecipeFormPage() -> AnyView {
                             batch_drafts.set(editable);
                             _set_ocr_state.set(UploadState::Success {
                                 message: format!(
-                                    "Se detectaron {count} recetas en la imagen. Revísalas usando las pestañas y pulsa Guardar."
+                                    "Se detectaron {count} recetas en el archivo. Revísalas usando las pestañas y pulsa Guardar."
                                 ),
                             });
                         } else if let Some(single) = drafts.into_iter().next() {
@@ -504,7 +504,7 @@ pub fn RecipeFormPage() -> AnyView {
                             load_draft_into_form(&editable);
                             _set_ocr_state.set(UploadState::Success {
                                 message: format!(
-                                    "Imagen procesada correctamente ({ing_count} ingredientes, {step_count} pasos). Revisa los datos y pulsa Guardar receta."
+                                    "Archivo procesado correctamente ({ing_count} ingredientes, {step_count} pasos). Revisa los datos y pulsa Guardar receta."
                                 ),
                             });
                         }
@@ -518,7 +518,7 @@ pub fn RecipeFormPage() -> AnyView {
                     _set_ocr_state.set(UploadState::Error { message });
                 }
                 Err(e) => _set_ocr_state.set(UploadState::Error {
-                    message: format!("Error de red al procesar la imagen: {e}"),
+                    message: format!("Error de red al procesar el archivo: {e}"),
                 }),
             }
             input.set_value("");
@@ -609,16 +609,16 @@ pub fn RecipeFormPage() -> AnyView {
                         id="ocr-zone"
                         aria-busy=move || matches!(ocr_state.get(), UploadState::Uploading { .. })
                     >
-                        <h2>"Digitalizar receta manuscrita"</h2>
+                        <h2>"Digitalizar recetas desde foto o PDF"</h2>
                         <p class="muted prose" style="margin:0 0 1rem;">
-                            "Sube una foto con una o varias recetas escritas a mano o impresas. El modelo local extraerá los ingredientes y pasos para que los revises y guardes."
+                            "Sube una foto o un archivo PDF con una o varias recetas. El modelo local extraerá los ingredientes y pasos para que los revises y guardes."
                         </p>
                         <div class="file-picker">
                             <input
                                 id="ocr-file-input"
                                 class="file-picker-input"
                                 type="file"
-                                accept="image/*"
+                                accept="image/*,application/pdf,.pdf"
                                 prop:disabled=move || matches!(ocr_state.get(), UploadState::Uploading { .. })
                                 on:change=on_scan_file
                             />
@@ -630,13 +630,13 @@ pub fn RecipeFormPage() -> AnyView {
                                 </svg>
                                 <span>
                                     {move || if matches!(ocr_state.get(), UploadState::Uploading { .. }) {
-                                        "Procesando imagen..."
+                                        "Procesando archivo..."
                                     } else {
-                                        "Subir foto manuscrita"
+                                        "Subir foto o PDF"
                                     }}
                                 </span>
                             </label>
-                            <span class="file-picker-hint">"JPG, PNG o WebP"</span>
+                            <span class="file-picker-hint">"JPG, PNG, WebP o PDF (hasta 20 MB)"</span>
                         </div>
                         {move || {
                             let state = ocr_state.get();

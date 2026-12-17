@@ -2,6 +2,7 @@ pub mod auth;
 pub mod db;
 pub mod error;
 pub mod ollama;
+pub mod pdf;
 pub mod routes;
 
 use axum::body::Body;
@@ -317,7 +318,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/logout", post(routes::auth::logout_form))
         .leptos_routes_with_handler(leptos_routes, get(leptos_ssr_handler))
         .fallback(leptos_axum::file_and_error_handler::<AppState, _>(shell))
-        .layer(RequestBodyLimitLayer::new(12 * 1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(22 * 1024 * 1024))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)

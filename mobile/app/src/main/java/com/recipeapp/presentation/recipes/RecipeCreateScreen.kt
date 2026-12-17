@@ -56,7 +56,7 @@ fun RecipeCreateScreen(
     val scope = rememberCoroutineScope()
 
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
             val fileName = resolveDisplayName(context, uri)
@@ -74,12 +74,12 @@ fun RecipeCreateScreen(
                         if (pair != null) {
                             viewModel.scanHandwrittenPhoto(pair.first, pair.second, fileName)
                         } else {
-                            viewModel.onScanFileReadError("No se pudo abrir la imagen seleccionada.")
+                            viewModel.onScanFileReadError("No se pudo abrir el archivo seleccionado.")
                         }
                     },
                     onFailure = { err ->
                         viewModel.onScanFileReadError(
-                            err.localizedMessage ?: "No se pudo leer la imagen seleccionada."
+                            err.localizedMessage ?: "No se pudo leer el archivo seleccionado."
                         )
                     }
                 )
@@ -107,7 +107,7 @@ fun RecipeCreateScreen(
         Text(text = "Nueva receta", style = MaterialTheme.typography.headlineMedium)
 
         OutlinedButton(
-            onClick = { imagePicker.launch("image/*") },
+            onClick = { imagePicker.launch(arrayOf("image/*", "application/pdf")) },
             enabled = !state.isScanning,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -117,9 +117,9 @@ fun RecipeCreateScreen(
                     strokeWidth = 2.dp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Procesando imagen...")
+                Text("Procesando archivo...")
             } else {
-                Text("📷 Escanear receta manuscrita (ES/EN)")
+                Text("📄 Escanear foto o PDF (ES/EN)")
             }
         }
 
@@ -210,7 +210,7 @@ fun RecipeCreateScreen(
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                         }
-                        TextButton(onClick = { imagePicker.launch("image/*") }) {
+                        TextButton(onClick = { imagePicker.launch(arrayOf("image/*", "application/pdf")) }) {
                             Text("Reintentar")
                         }
                     }

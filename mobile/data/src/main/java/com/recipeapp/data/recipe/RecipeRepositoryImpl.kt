@@ -123,9 +123,14 @@ class RecipeRepositoryImpl @Inject constructor(
         mimeType: String
     ): UiResult<OcrRecipeDraft> =
         runCatching {
+            val fileName = if (mimeType.equals("application/pdf", ignoreCase = true)) {
+                "receta.pdf"
+            } else {
+                "receta.jpg"
+            }
             val part = MultipartBody.Part.createFormData(
                 "file",
-                "receta.jpg",
+                fileName,
                 imageBytes.toRequestBody(mimeType.toMediaTypeOrNull())
             )
             recipeApi.scanHandwrittenRecipe(part)

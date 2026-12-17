@@ -113,8 +113,13 @@ class RecipeCreateViewModel @Inject constructor(
 
     fun scanHandwrittenPhoto(bytes: ByteArray, mimeType: String, fileName: String? = null) {
         if (bytes.isEmpty()) {
+            val emptyMessage = if (mimeType.equals("application/pdf", ignoreCase = true)) {
+                "El archivo PDF seleccionado está vacío."
+            } else {
+                "La imagen seleccionada está vacía."
+            }
             _uiState.value = _uiState.value.copy(
-                scanState = ScanState.Error("La imagen seleccionada está vacía.")
+                scanState = ScanState.Error(emptyMessage)
             )
             return
         }
@@ -133,7 +138,7 @@ class RecipeCreateViewModel @Inject constructor(
                                 activeDraftIndex = 0,
                                 sourceScanUploadId = res.data.sourceScanUploadId,
                                 scanState = ScanState.Success(
-                                    "Se detectaron ${drafts.size} recetas en la imagen. Revísalas y pulsa Guardar."
+                                    "Se detectaron ${drafts.size} recetas en el archivo. Revísalas y pulsa Guardar."
                                 )
                             ),
                             drafts.first()

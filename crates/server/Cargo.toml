@@ -15,6 +15,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 jsonwebtoken = { workspace = true }
 leptos = { workspace = true, features = ["ssr"] }
 leptos_axum = { workspace = true }
+pdf-extract = "0.12"
 recetario-core = { workspace = true }
 recetario-web = { workspace = true, features = ["ssr"] }
 reqwest = { workspace = true }
