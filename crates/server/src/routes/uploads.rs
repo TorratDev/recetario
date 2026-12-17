@@ -14,10 +14,18 @@ use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::AppState;
 
-const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_PDF_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 const MAX_IMAGE_WIDTH: u32 = 1600;
 
 pub async fn read_multipart_file(multipart: &mut Multipart) -> Result<Vec<u8>, AppError> {
+    read_multipart_file_with_limit(multipart, MAX_UPLOAD_BYTES).await
+}
+
+pub async fn read_multipart_file_with_limit(
+    multipart: &mut Multipart,
+    max_bytes: usize,
+) -> Result<Vec<u8>, AppError> {
     while let Some(field) = multipart
         .next_field()
         .await
@@ -31,10 +39,11 @@ pub async fn read_multipart_file(multipart: &mut Multipart) -> Result<Vec<u8>, A
             if bytes.is_empty() {
                 return Err(AppError::BadRequest("Uploaded file is empty".to_string()));
             }
-            if bytes.len() > MAX_UPLOAD_BYTES {
-                return Err(AppError::BadRequest(
-                    "Uploaded file exceeds 10 MB limit".to_string(),
-                ));
+            if bytes.len() > max_bytes {
+                let mb = max_bytes / (1024 * 1024);
+                return Err(AppError::BadRequest(format!(
+                    "Uploaded file exceeds {mb} MB limit"
+                )));
             }
             return Ok(bytes.to_vec());
         }
@@ -110,6 +119,55 @@ pub async fn save_optimized_upload(
         created_at: now,
     };
     Ok((info, webp_bytes))
+}
+
+pub async fn save_pdf_upload(
+    state: &AppState,
+    user_id: &str,
+    raw_bytes: &[u8],
+) -> Result<UploadInfo, AppError> {
+    if !crate::pdf::is_pdf_bytes(raw_bytes) {
+        return Err(AppError::BadRequest(
+            "El archivo PDF no es válido.".to_string(),
+        ));
+    }
+
+    tokio::fs::create_dir_all(&state.upload_dir)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to create upload directory: {e}")))?;
+
+    let id = Uuid::new_v4().to_string();
+    let filename = format!("{id}.pdf");
+    let dest = state.upload_dir.join(&filename);
+    tokio::fs::write(&dest, raw_bytes)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to write upload file: {e}")))?;
+
+    let now = Utc::now();
+    let size_bytes = raw_bytes.len() as i64;
+    let content_type = "application/pdf".to_string();
+
+    sqlx::query(
+        "INSERT INTO uploads (id, user_id, filename, content_type, size_bytes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(user_id)
+    .bind(&filename)
+    .bind(&content_type)
+    .bind(size_bytes)
+    .bind(now.to_rfc3339())
+    .execute(&state.pool)
+    .await?;
+
+    Ok(UploadInfo {
+        url: format!("/uploads/{id}"),
+        id,
+        filename,
+        content_type,
+        size_bytes,
+        created_at: now,
+    })
 }
 
 pub async fn upload_image(
