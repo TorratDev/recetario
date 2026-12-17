@@ -2,9 +2,11 @@ use leptos::prelude::*;
 use recetario_core::CreateCollectionRequest;
 
 use crate::server_fns::{create_collection_fn, list_collections_fn};
+use crate::use_auth_guard;
 
 #[component]
 pub fn CollectionsPage() -> AnyView {
+    use_auth_guard();
     let (name, set_name) = signal(String::new());
     let (description, set_description) = signal(String::new());
     let (is_public, set_is_public) = signal(false);

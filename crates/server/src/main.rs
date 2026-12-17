@@ -39,6 +39,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let pool = db::create_pool(&database_url).await?;
     let leptos_options = default_leptos_options();
+    let wasm_js_path = PathBuf::from(leptos_options.site_root.as_ref())
+        .join(leptos_options.site_pkg_dir.as_ref())
+        .join(format!("{}.js", leptos_options.output_name));
+    if !wasm_js_path.exists() {
+        tracing::warn!(
+            path = %wasm_js_path.display(),
+            "WASM bundle not found; client hydration is disabled (auth forms will still work via HTML POST). Run `make wasm-build` or `make run` to build WASM."
+        );
+    }
     let state = AppState::new(
         pool,
         jwt_secret,

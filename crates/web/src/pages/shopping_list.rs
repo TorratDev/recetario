@@ -5,9 +5,11 @@ use crate::server_fns::{
     add_shopping_item_fn, clear_checked_shopping_items_fn, list_shopping_items_fn,
     toggle_shopping_item_fn,
 };
+use crate::use_auth_guard;
 
 #[component]
 pub fn ShoppingListPage() -> AnyView {
+    use_auth_guard();
     let (name, set_name) = signal(String::new());
     let (amount_text, set_amount_text) = signal(String::new());
     let (refresh_tick, set_refresh_tick) = signal(0_u32);

@@ -1,9 +1,11 @@
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::{Form, Json};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use chrono::{DateTime, Duration, Utc};
 use recetario_core::{AuthResponse, LoginRequest, RefreshRequest, RegisterRequest, UserPublic};
+use serde::Deserialize;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -14,6 +16,30 @@ use crate::auth::{
 use crate::error::AppError;
 use crate::AppState;
 
+pub const DEFAULT_AUTH_REDIRECT: &str = "/recipes";
+
+pub fn sanitize_next_path(raw: Option<&str>) -> String {
+    match raw.map(str::trim) {
+        Some(path) if path.starts_with('/') && !path.starts_with("//") => path.to_string(),
+        _ => DEFAULT_AUTH_REDIRECT.to_string(),
+    }
+}
+
+pub fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    out
+}
+
 fn build_auth_cookie(token: String) -> Cookie<'static> {
     Cookie::build((AUTH_COOKIE_NAME, token))
         .path("/")
@@ -21,6 +47,28 @@ fn build_auth_cookie(token: String) -> Cookie<'static> {
         .same_site(SameSite::Lax)
         .max_age(time::Duration::seconds(ACCESS_TOKEN_TTL_SECONDS))
         .build()
+}
+
+fn clear_auth_cookie(jar: CookieJar) -> CookieJar {
+    jar.remove(
+        Cookie::build((AUTH_COOKIE_NAME, ""))
+            .path("/")
+            .http_only(true)
+            .same_site(SameSite::Lax)
+            .build(),
+    )
+}
+
+fn format_app_error_for_ui(err: &AppError) -> String {
+    match err {
+        AppError::Validation(details) if !details.is_empty() => details.join(" · "),
+        AppError::BadRequest(msg)
+        | AppError::Unauthorized(msg)
+        | AppError::Forbidden(msg)
+        | AppError::NotFound(msg)
+        | AppError::Conflict(msg) => msg.clone(),
+        _ => "No se pudo completar la solicitud. Inténtalo de nuevo.".to_string(),
+    }
 }
 
 async fn issue_session(
@@ -55,10 +103,10 @@ async fn issue_session(
     Ok((resp, jar))
 }
 
-pub async fn register(
-    State(state): State<AppState>,
-    Json(mut req): Json<RegisterRequest>,
-) -> Result<(StatusCode, CookieJar, Json<AuthResponse>), AppError> {
+async fn register_user(
+    state: &AppState,
+    mut req: RegisterRequest,
+) -> Result<(AuthResponse, CookieJar), AppError> {
     req.email = req.email.trim().to_ascii_lowercase();
     req.username = req.username.trim().to_ascii_lowercase();
 
@@ -75,7 +123,7 @@ pub async fn register(
 
     if exists.is_some() {
         return Err(AppError::Conflict(
-            "Email or username is already registered".to_string(),
+            "El correo electrónico o el nombre de usuario ya están registrados".to_string(),
         ));
     }
 
@@ -106,7 +154,9 @@ pub async fn register(
     .map_err(|e| {
         let msg = e.to_string().to_ascii_lowercase();
         if msg.contains("unique constraint") {
-            AppError::Conflict("Email or username is already registered".to_string())
+            AppError::Conflict(
+                "El correo electrónico o el nombre de usuario ya están registrados".to_string(),
+            )
         } else {
             AppError::Database(e)
         }
@@ -123,14 +173,13 @@ pub async fn register(
         created_at: now,
     };
 
-    let (resp, jar) = issue_session(&state, user).await?;
-    Ok((StatusCode::CREATED, jar, Json(resp)))
+    issue_session(state, user).await
 }
 
-pub async fn login(
-    State(state): State<AppState>,
-    Json(mut req): Json<LoginRequest>,
-) -> Result<(StatusCode, CookieJar, Json<AuthResponse>), AppError> {
+async fn authenticate_user(
+    state: &AppState,
+    mut req: LoginRequest,
+) -> Result<(AuthResponse, CookieJar), AppError> {
     req.email = req.email.trim().to_ascii_lowercase();
     if let Err(errs) = req.validate() {
         return Err(AppError::Validation(errs));
@@ -170,7 +219,22 @@ pub async fn login(
         created_at,
     };
 
-    let (resp, jar) = issue_session(&state, user).await?;
+    issue_session(state, user).await
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    Json(req): Json<RegisterRequest>,
+) -> Result<(StatusCode, CookieJar, Json<AuthResponse>), AppError> {
+    let (resp, jar) = register_user(&state, req).await?;
+    Ok((StatusCode::CREATED, jar, Json(resp)))
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    Json(req): Json<LoginRequest>,
+) -> Result<(StatusCode, CookieJar, Json<AuthResponse>), AppError> {
+    let (resp, jar) = authenticate_user(&state, req).await?;
     Ok((StatusCode::OK, jar, Json(resp)))
 }
 
@@ -253,6 +317,118 @@ pub async fn logout(
             .await?;
     }
 
-    let cleared = jar.remove(Cookie::build((AUTH_COOKIE_NAME, "")).path("/").build());
+    let cleared = clear_auth_cookie(jar);
     Ok((StatusCode::NO_CONTENT, cleared))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginFormPayload {
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RegisterFormPayload {
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+fn build_auth_error_redirect(
+    base_path: &str,
+    error: &str,
+    email: &str,
+    username: Option<&str>,
+    next: Option<&str>,
+) -> String {
+    let mut params = vec![format!("error={}", encode_query_component(error))];
+    let trimmed_email = email.trim();
+    if !trimmed_email.is_empty() {
+        params.push(format!("email={}", encode_query_component(trimmed_email)));
+    }
+    if let Some(trimmed_username) = username.map(str::trim).filter(|u| !u.is_empty()) {
+        params.push(format!(
+            "username={}",
+            encode_query_component(trimmed_username)
+        ));
+    }
+    if let Some(valid_next) = next
+        .map(str::trim)
+        .filter(|n| n.starts_with('/') && !n.starts_with("//"))
+    {
+        params.push(format!("next={}", encode_query_component(valid_next)));
+    }
+    format!("{base_path}?{}", params.join("&"))
+}
+
+pub async fn login_form(
+    State(state): State<AppState>,
+    Form(form): Form<LoginFormPayload>,
+) -> Response {
+    let next = form.next.clone();
+    let email = form.email.clone();
+    let req = LoginRequest {
+        email: form.email,
+        password: form.password,
+    };
+
+    match authenticate_user(&state, req).await {
+        Ok((_, jar)) => {
+            let dest = sanitize_next_path(next.as_deref());
+            (jar, Redirect::to(&dest)).into_response()
+        }
+        Err(err) => {
+            let msg = format_app_error_for_ui(&err);
+            let location = build_auth_error_redirect("/login", &msg, &email, None, next.as_deref());
+            Redirect::to(&location).into_response()
+        }
+    }
+}
+
+pub async fn register_form(
+    State(state): State<AppState>,
+    Form(form): Form<RegisterFormPayload>,
+) -> Response {
+    let next = form.next.clone();
+    let email = form.email.clone();
+    let username = form.username.clone();
+    let req = RegisterRequest {
+        email: form.email,
+        username: form.username,
+        password: form.password,
+        first_name: String::new(),
+        last_name: String::new(),
+    };
+
+    match register_user(&state, req).await {
+        Ok((_, jar)) => {
+            let dest = sanitize_next_path(next.as_deref());
+            (jar, Redirect::to(&dest)).into_response()
+        }
+        Err(err) => {
+            let msg = format_app_error_for_ui(&err);
+            let location = build_auth_error_redirect(
+                "/register",
+                &msg,
+                &email,
+                Some(&username),
+                next.as_deref(),
+            );
+            Redirect::to(&location).into_response()
+        }
+    }
+}
+
+pub async fn logout_form(jar: CookieJar) -> Response {
+    let cleared = clear_auth_cookie(jar);
+    (cleared, Redirect::to("/")).into_response()
 }

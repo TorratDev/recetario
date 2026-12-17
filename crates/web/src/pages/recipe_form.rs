@@ -3,6 +3,7 @@ use leptos_router::hooks::use_navigate;
 use recetario_core::{CreateRecipeRequest, Difficulty, NewIngredient, NewInstruction};
 
 use crate::server_fns::create_recipe_fn;
+use crate::use_auth_guard;
 
 #[derive(Clone, Debug, Default)]
 struct IngredientRow {
@@ -29,6 +30,7 @@ enum OcrState {
 
 #[component]
 pub fn RecipeFormPage() -> AnyView {
+    use_auth_guard();
     let navigate = use_navigate();
 
     let (title, set_title) = signal(String::new());

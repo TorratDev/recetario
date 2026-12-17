@@ -24,6 +24,38 @@ use server_fns::get_current_user;
 #[derive(Clone, Copy)]
 pub struct CurrentUserResource(pub Resource<Result<Option<UserPublic>, ServerFnError>>);
 
+pub fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    out
+}
+
+pub fn use_auth_guard() {
+    let current_user = expect_context::<CurrentUserResource>().0;
+    Effect::new(move |_| {
+        if let Some(Ok(None)) = current_user.get() {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(win) = web_sys::window() {
+                let loc = win.location();
+                let path = loc.pathname().unwrap_or_default();
+                let search = loc.search().unwrap_or_default();
+                let next = format!("{path}{search}");
+                let target = format!("/login?next={}", encode_query_component(&next));
+                let _ = loc.set_href(&target);
+            }
+        }
+    });
+}
+
 const APP_CSS: &str = r#"
 :root {
   --bg: #F7F8F5;
@@ -1032,6 +1064,17 @@ p, li {
   font-weight: 600;
 }
 
+.auth-alert {
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  border: 1px solid #FECDCA;
+  background: #FEF3F2;
+  color: var(--danger);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
 .success-text {
   color: var(--success);
   font-size: var(--text-sm);
@@ -1121,12 +1164,12 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <HydrationScripts options=options/>
                 <MetaTags/>
                 <style>{APP_CSS}</style>
+                <script>
+                    "document.addEventListener('DOMContentLoaded',function(){var u=function(){var h=document.querySelector('header.site-header');if(h){h.classList.toggle('is-scrolled',window.scrollY>24);}};window.addEventListener('scroll',u,{passive:true});u();});"
+                </script>
             </head>
             <body>
                 <App/>
-                <script>
-                    "(function(){var u=function(){var h=document.querySelector('header.site-header');if(h){h.classList.toggle('is-scrolled',window.scrollY>24);}};window.addEventListener('scroll',u,{passive:true});u();})();"
-                </script>
             </body>
         </html>
     }
@@ -1144,19 +1187,6 @@ fn SiteHeader() -> AnyView {
         }
     };
 
-    let on_logout = move |_| {
-        #[cfg(target_arch = "wasm32")]
-        {
-            use gloo_net::http::Request;
-            wasm_bindgen_futures::spawn_local(async move {
-                let _ = Request::post("/api/v1/auth/logout").send().await;
-                if let Some(win) = web_sys::window() {
-                    let _ = win.location().set_href("/");
-                }
-            });
-        }
-    };
-
     view! {
         <header class=header_class>
             <div class="container header-inner">
@@ -1170,14 +1200,15 @@ fn SiteHeader() -> AnyView {
                                 <A href="/collections">"Colecciones"</A>
                                 <A href="/recipes/new">"Nueva receta"</A>
                                 <span class="nav-user">{format!("@{}", user.username)}</span>
-                                <button
-                                    id="nav-logout-btn"
-                                    type="button"
-                                    class="nav-auth"
-                                    on:click=on_logout
-                                >
-                                    "Cerrar sesión"
-                                </button>
+                                <form method="post" action="/logout" style="display:inline; margin:0;">
+                                    <button
+                                        id="nav-logout-btn"
+                                        type="submit"
+                                        class="nav-auth"
+                                    >
+                                        "Cerrar sesión"
+                                    </button>
+                                </form>
                             }.into_any(),
                             _ => view! {
                                 <A href="/login" attr:class="nav-auth">"Iniciar sesión"</A>
