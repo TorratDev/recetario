@@ -1,0 +1,242 @@
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use image::{ImageFormat, Rgba, RgbaImage};
+use leptos::server_fn::ServerFn;
+use recetario_core::{
+    CreateRecipeRequest, Difficulty, NewIngredient, NewInstruction, RecipeDetail, RecipeSummary,
+    UploadInfo,
+};
+use recetario_server::{AppState, build_router, db, default_leptos_options};
+use recetario_web::server_fns::{CreateRecipeFn, ListRecipesFn};
+use std::io::Cursor;
+use std::path::PathBuf;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+async fn test_app(upload_dir: PathBuf) -> axum::Router {
+    let pool = db::create_pool("sqlite::memory:")
+        .await
+        .expect("in-memory sqlite pool");
+    let state = AppState::new(
+        pool,
+        "test-secret".to_string(),
+        default_leptos_options(),
+        upload_dir,
+        "http://localhost:11434".to_string(),
+        "qwen2.5vl".to_string(),
+    );
+    build_router(state)
+}
+
+fn extract_auth_cookie(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|raw| {
+            let pair = raw.split(';').next()?.trim();
+            if pair.starts_with("auth_token=") {
+                Some(pair.to_string())
+            } else {
+                None
+            }
+        })
+}
+
+async fn register_and_get_cookie(app: &axum::Router) -> String {
+    let reg_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/register")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            r#"{"email":"chef@example.com","username":"chef_test","password":"password123"}"#,
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(reg_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    extract_auth_cookie(resp.headers()).expect("auth_token cookie")
+}
+
+#[tokio::test]
+async fn server_fn_create_recipe_json_and_list_recipes() {
+    let temp_dir = std::env::temp_dir().join(format!("recetario-test-{}", Uuid::new_v4()));
+    let app = test_app(temp_dir.clone()).await;
+    let cookie = register_and_get_cookie(&app).await;
+
+    let req_payload = CreateRecipeRequest {
+        title: "Tortilla de patatas casera".to_string(),
+        description: "Jugosa y dorada por fuera.".to_string(),
+        prep_time: 15,
+        cook_time: 20,
+        servings: 4,
+        difficulty: Difficulty::Medium,
+        category: "Huevos".to_string(),
+        cuisine: "Española".to_string(),
+        image_url: Some("/uploads/test-cover-id".to_string()),
+        source_scan_upload_id: None,
+        ingredients: vec![
+            NewIngredient {
+                name: "Patatas".to_string(),
+                quantity: Some(500.0),
+                unit: "g".to_string(),
+                amount_text: "500 g".to_string(),
+                notes: None,
+            },
+            NewIngredient {
+                name: "Huevos".to_string(),
+                quantity: Some(4.0),
+                unit: "uds".to_string(),
+                amount_text: "4 uds".to_string(),
+                notes: None,
+            },
+        ],
+        instructions: vec![
+            NewInstruction {
+                text: "Pochar las patatas lentamente.".to_string(),
+                duration_minutes: Some(15),
+                temperature: None,
+            },
+            NewInstruction {
+                text: "Cuajar con el huevo batido.".to_string(),
+                duration_minutes: Some(5),
+                temperature: None,
+            },
+        ],
+        tags: vec!["casera".to_string(), "cena".to_string()],
+    };
+
+    let body_json = serde_json::json!({ "req": req_payload }).to_string();
+    let create_req = Request::builder()
+        .method("POST")
+        .uri(CreateRecipeFn::PATH)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, &cookie)
+        .body(Body::from(body_json))
+        .unwrap();
+    let resp = app.clone().oneshot(create_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let created: RecipeDetail = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(created.title, "Tortilla de patatas casera");
+    assert_eq!(created.ingredients.len(), 2);
+    assert_eq!(created.instructions.len(), 2);
+    assert_eq!(created.image_url.as_deref(), Some("/uploads/test-cover-id"));
+
+    // Verify SSR /recipes includes the created recipe
+    let list_page_req = Request::builder()
+        .method("GET")
+        .uri("/recipes")
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(list_page_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Tortilla de patatas casera"));
+
+    // Verify SSR /recipes/{id} includes title, ingredients, instructions, and image_url
+    let detail_req = Request::builder()
+        .method("GET")
+        .uri(format!("/recipes/{}", created.id))
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(detail_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let detail_html = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(detail_html.contains("Tortilla de patatas casera"));
+    assert!(detail_html.contains("Patatas"));
+    assert!(detail_html.contains("Pochar las patatas lentamente."));
+    assert!(detail_html.contains("/uploads/test-cover-id"));
+
+    // Verify ListRecipesFn server function returns the created recipe
+    let fn_list_req = Request::builder()
+        .method("POST")
+        .uri(ListRecipesFn::PATH)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(fn_list_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let list_bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let summaries: Vec<RecipeSummary> = serde_json::from_slice(&list_bytes).unwrap();
+    assert!(summaries.iter().any(|r| r.id == created.id && r.title == "Tortilla de patatas casera"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn upload_image_endpoint_returns_upload_info_and_serves_file() {
+    let temp_dir = std::env::temp_dir().join(format!("recetario-upload-{}", Uuid::new_v4()));
+    let app = test_app(temp_dir.clone()).await;
+    let cookie = register_and_get_cookie(&app).await;
+
+    let mut img = RgbaImage::new(2, 2);
+    img.put_pixel(0, 0, Rgba([255, 0, 0, 255]));
+    let mut png_bytes = Vec::new();
+    img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+        .unwrap();
+
+    let boundary = "----recetarioTestBoundary7MA4YWxkTrZu0gW";
+    let mut multipart_body = Vec::new();
+    multipart_body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dish.png\"\r\nContent-Type: image/png\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    multipart_body.extend_from_slice(&png_bytes);
+    multipart_body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    let upload_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/uploads")
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .header(header::COOKIE, &cookie)
+        .body(Body::from(multipart_body))
+        .unwrap();
+    let resp = app.clone().oneshot(upload_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let upload_bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let info: UploadInfo = serde_json::from_slice(&upload_bytes).unwrap();
+    assert_eq!(info.content_type, "image/webp");
+    assert!(info.url.starts_with("/uploads/"));
+
+    let serve_req = Request::builder()
+        .method("GET")
+        .uri(&info.url)
+        .body(Body::empty())
+        .unwrap();
+    let serve_resp = app.oneshot(serve_req).await.unwrap();
+    assert_eq!(serve_resp.status(), StatusCode::OK);
+    assert_eq!(
+        serve_resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/webp")
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

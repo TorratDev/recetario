@@ -5,27 +5,122 @@ use recetario_core::{CreateRecipeRequest, Difficulty, NewIngredient, NewInstruct
 use crate::server_fns::create_recipe_fn;
 use crate::use_auth_guard;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct IngredientRow {
-    name: String,
-    quantity: String,
-    unit: String,
-    amount_text: String,
+    id: usize,
+    name: RwSignal<String>,
+    quantity: RwSignal<String>,
+    unit: RwSignal<String>,
+    amount_text: RwSignal<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+impl IngredientRow {
+    fn new(id: usize) -> Self {
+        Self {
+            id,
+            name: RwSignal::new(String::new()),
+            quantity: RwSignal::new(String::new()),
+            unit: RwSignal::new(String::new()),
+            amount_text: RwSignal::new(String::new()),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn with_values(
+        id: usize,
+        name: String,
+        quantity: String,
+        unit: String,
+        amount_text: String,
+    ) -> Self {
+        Self {
+            id,
+            name: RwSignal::new(name),
+            quantity: RwSignal::new(quantity),
+            unit: RwSignal::new(unit),
+            amount_text: RwSignal::new(amount_text),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 struct InstructionRow {
-    text: String,
-    duration_minutes: String,
+    id: usize,
+    text: RwSignal<String>,
+    duration_minutes: RwSignal<String>,
+}
+
+impl InstructionRow {
+    fn new(id: usize) -> Self {
+        Self {
+            id,
+            text: RwSignal::new(String::new()),
+            duration_minutes: RwSignal::new(String::new()),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn with_values(id: usize, text: String, duration_minutes: String) -> Self {
+        Self {
+            id,
+            text: RwSignal::new(text),
+            duration_minutes: RwSignal::new(duration_minutes),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-enum OcrState {
+enum UploadState {
     Idle,
-    Processing { filename: String },
+    Uploading { filename: String },
     Success { message: String },
     Error { message: String },
+}
+
+fn render_upload_status(state: UploadState, processing_text: &str) -> AnyView {
+    match state {
+        UploadState::Idle => view! { <span></span> }.into_any(),
+        UploadState::Uploading { .. } => view! {
+            <div class="ocr-status ocr-status--processing" role="status" aria-live="polite">
+                <span class="ocr-spinner" aria-hidden="true"></span>
+                <span>{processing_text.to_string()}</span>
+            </div>
+        }
+        .into_any(),
+        UploadState::Success { message } => view! {
+            <div class="ocr-status ocr-status--success" role="status" aria-live="polite">
+                <span class="ocr-status-icon" aria-hidden="true">"✓"</span>
+                <span>{message}</span>
+            </div>
+        }
+        .into_any(),
+        UploadState::Error { message } => view! {
+            <div class="ocr-status ocr-status--error" role="alert" aria-live="assertive">
+                <span class="ocr-status-icon" aria-hidden="true">"!"</span>
+                <span>{message}</span>
+            </div>
+        }
+        .into_any(),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn format_http_upload_error(resp: gloo_net::http::Response, fallback_prefix: &str) -> String {
+    use recetario_core::ApiErrorBody;
+
+    let status = resp.status();
+    if status == 401 {
+        "Debes iniciar sesión para subir imágenes.".to_string()
+    } else if status == 413 {
+        "La imagen supera el límite de 10 MB.".to_string()
+    } else {
+        match resp.json::<ApiErrorBody>().await {
+            Ok(err) if !err.details.is_empty() => err.details.join(" · "),
+            Ok(err) if !err.message.trim().is_empty() => err.message,
+            _ => format!("{fallback_prefix} (HTTP {status})."),
+        }
+    }
 }
 
 #[component]
@@ -43,11 +138,24 @@ pub fn RecipeFormPage() -> AnyView {
     let (cuisine, set_cuisine) = signal(String::new());
     let (tags_input, set_tags_input) = signal(String::new());
     let (scan_upload_id, _set_scan_upload_id) = signal(Option::<String>::None);
-    let (ocr_state, _set_ocr_state) = signal(OcrState::Idle);
+    let (image_url, set_image_url) = signal(Option::<String>::None);
+    let (ocr_state, _set_ocr_state) = signal(UploadState::Idle);
+    let (cover_state, _set_cover_state) = signal(UploadState::Idle);
+    let (submitting, set_submitting) = signal(false);
     let (error_msg, set_error_msg) = signal(Option::<String>::None);
 
-    let (ingredients, set_ingredients) = signal(vec![IngredientRow::default()]);
-    let (instructions, set_instructions) = signal(vec![InstructionRow::default()]);
+    let next_row_id = StoredValue::new(2_usize);
+    let alloc_row_id = move || {
+        let mut id = 0;
+        next_row_id.update_value(|n| {
+            id = *n;
+            *n += 1;
+        });
+        id
+    };
+
+    let (ingredients, set_ingredients) = signal(vec![IngredientRow::new(0)]);
+    let (instructions, set_instructions) = signal(vec![InstructionRow::new(1)]);
 
     let create_action = Action::new(move |req: &CreateRecipeRequest| {
         let req = req.clone();
@@ -60,7 +168,10 @@ pub fn RecipeFormPage() -> AnyView {
                 Ok(created) => {
                     navigate(&format!("/recipes/{}", created.id), Default::default());
                 }
-                Err(e) => set_error_msg.set(Some(e.to_string())),
+                Err(e) => {
+                    set_submitting.set(false);
+                    set_error_msg.set(Some(e.to_string()));
+                }
             }
         }
     });
@@ -68,7 +179,7 @@ pub fn RecipeFormPage() -> AnyView {
     #[cfg(target_arch = "wasm32")]
     let on_scan_file = move |ev: leptos::ev::Event| {
         use gloo_net::http::Request;
-        use recetario_core::{ApiErrorBody, OcrRecipeDraftResponse};
+        use recetario_core::OcrRecipeDraftResponse;
         use wasm_bindgen::JsCast;
         use web_sys::{FormData, HtmlInputElement};
 
@@ -81,7 +192,7 @@ pub fn RecipeFormPage() -> AnyView {
 
         let filename = file.name();
         if file.size() == 0.0 {
-            _set_ocr_state.set(OcrState::Error {
+            _set_ocr_state.set(UploadState::Error {
                 message: "La imagen seleccionada está vacía.".to_string(),
             });
             input.set_value("");
@@ -91,7 +202,7 @@ pub fn RecipeFormPage() -> AnyView {
         let Ok(form) = FormData::new() else { return };
         let _ = form.append_with_blob("file", &file);
 
-        _set_ocr_state.set(OcrState::Processing { filename });
+        _set_ocr_state.set(UploadState::Uploading { filename });
         set_error_msg.set(None);
 
         wasm_bindgen_futures::spawn_local(async move {
@@ -118,58 +229,52 @@ pub fn RecipeFormPage() -> AnyView {
                         set_tags_input.set(d.tags.join(", "));
                         _set_scan_upload_id.set(Some(ocr.source_scan_upload_id));
                         if !d.ingredients.is_empty() {
-                            set_ingredients.set(
-                                d.ingredients
-                                    .into_iter()
-                                    .map(|i| IngredientRow {
-                                        name: i.name,
-                                        quantity: i.quantity.map(|q| q.to_string()).unwrap_or_default(),
-                                        unit: i.unit,
-                                        amount_text: i.amount_text,
-                                    })
-                                    .collect(),
-                            );
+                            let rows = d
+                                .ingredients
+                                .into_iter()
+                                .map(|i| {
+                                    IngredientRow::with_values(
+                                        alloc_row_id(),
+                                        i.name,
+                                        i.quantity.map(|q| q.to_string()).unwrap_or_default(),
+                                        i.unit,
+                                        i.amount_text,
+                                    )
+                                })
+                                .collect();
+                            set_ingredients.set(rows);
                         }
                         if !d.instructions.is_empty() {
-                            set_instructions.set(
-                                d.instructions
-                                    .into_iter()
-                                    .map(|s| InstructionRow {
-                                        text: s.text,
-                                        duration_minutes: s
-                                            .duration_minutes
+                            let rows = d
+                                .instructions
+                                .into_iter()
+                                .map(|s| {
+                                    InstructionRow::with_values(
+                                        alloc_row_id(),
+                                        s.text,
+                                        s.duration_minutes
                                             .map(|m| m.to_string())
                                             .unwrap_or_default(),
-                                    })
-                                    .collect(),
-                            );
+                                    )
+                                })
+                                .collect();
+                            set_instructions.set(rows);
                         }
-                        _set_ocr_state.set(OcrState::Success {
+                        _set_ocr_state.set(UploadState::Success {
                             message: format!(
-                                "Imagen procesada ({ing_count} ingredientes, {step_count} pasos). Revisa los datos y pulsa Guardar receta."
+                                "Imagen procesada correctamente ({ing_count} ingredientes, {step_count} pasos). Revisa los datos y pulsa Guardar receta."
                             ),
                         });
                     }
-                    Err(e) => _set_ocr_state.set(OcrState::Error {
+                    Err(e) => _set_ocr_state.set(UploadState::Error {
                         message: format!("Error al leer respuesta OCR: {e}"),
                     }),
                 },
                 Ok(r) => {
-                    let status = r.status();
-                    let message = if status == 401 {
-                        "Debes iniciar sesión para procesar imágenes.".to_string()
-                    } else if status == 413 {
-                        "La imagen supera el límite de 10 MB.".to_string()
-                    } else {
-                        match r.json::<ApiErrorBody>().await {
-                            Ok(err) if !err.details.is_empty() => err.details.join(" · "),
-                            Ok(err) if !err.message.trim().is_empty() => err.message,
-                            _ => format!("Error del servicio OCR (HTTP {status})."),
-                        }
-                    };
-                    _set_ocr_state.set(OcrState::Error { message });
+                    let message = format_http_upload_error(r, "Error del servicio OCR").await;
+                    _set_ocr_state.set(UploadState::Error { message });
                 }
-                Err(e) => _set_ocr_state.set(OcrState::Error {
+                Err(e) => _set_ocr_state.set(UploadState::Error {
                     message: format!("Error de red al procesar la imagen: {e}"),
                 }),
             }
@@ -179,6 +284,74 @@ pub fn RecipeFormPage() -> AnyView {
 
     #[cfg(not(target_arch = "wasm32"))]
     let on_scan_file = move |_: leptos::ev::Event| {};
+
+    #[cfg(target_arch = "wasm32")]
+    let on_cover_file = move |ev: leptos::ev::Event| {
+        use gloo_net::http::Request;
+        use recetario_core::UploadInfo;
+        use wasm_bindgen::JsCast;
+        use web_sys::{FormData, HtmlInputElement};
+
+        let Some(target) = ev.target() else { return };
+        let Ok(input) = target.dyn_into::<HtmlInputElement>() else {
+            return;
+        };
+        let Some(files) = input.files() else { return };
+        let Some(file) = files.get(0) else { return };
+
+        let filename = file.name();
+        if file.size() == 0.0 {
+            _set_cover_state.set(UploadState::Error {
+                message: "La imagen seleccionada está vacía.".to_string(),
+            });
+            input.set_value("");
+            return;
+        }
+
+        let Ok(form) = FormData::new() else { return };
+        let _ = form.append_with_blob("file", &file);
+
+        _set_cover_state.set(UploadState::Uploading { filename });
+        set_error_msg.set(None);
+
+        wasm_bindgen_futures::spawn_local(async move {
+            let resp = Request::post("/api/v1/uploads")
+                .body(form)
+                .expect("valid form body")
+                .send()
+                .await;
+
+            match resp {
+                Ok(r) if r.ok() => match r.json::<UploadInfo>().await {
+                    Ok(info) => {
+                        set_image_url.set(Some(info.url));
+                        _set_cover_state.set(UploadState::Success {
+                            message: "Imagen subida correctamente.".to_string(),
+                        });
+                    }
+                    Err(e) => _set_cover_state.set(UploadState::Error {
+                        message: format!("Error al leer respuesta de subida: {e}"),
+                    }),
+                },
+                Ok(r) => {
+                    let message = format_http_upload_error(r, "Error al subir la imagen").await;
+                    _set_cover_state.set(UploadState::Error { message });
+                }
+                Err(e) => _set_cover_state.set(UploadState::Error {
+                    message: format!("Error de red al subir la imagen: {e}"),
+                }),
+            }
+            input.set_value("");
+        });
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let on_cover_file = move |_: leptos::ev::Event| {};
+
+    let is_uploading = move || {
+        matches!(ocr_state.get(), UploadState::Uploading { .. })
+            || matches!(cover_state.get(), UploadState::Uploading { .. })
+    };
 
     view! {
         <div class="page-shell">
@@ -191,6 +364,7 @@ pub fn RecipeFormPage() -> AnyView {
                     <div
                         class="ocr-zone"
                         id="ocr-zone"
+                        aria-busy=move || matches!(ocr_state.get(), UploadState::Uploading { .. })
                     >
                         <h2>"Digitalizar receta manuscrita"</h2>
                         <p class="muted prose" style="margin:0 0 1rem;">
@@ -200,76 +374,120 @@ pub fn RecipeFormPage() -> AnyView {
                             id="ocr-file-input"
                             type="file"
                             accept="image/*"
-                            prop:disabled=move || matches!(ocr_state.get(), OcrState::Processing { .. })
+                            prop:disabled=move || matches!(ocr_state.get(), UploadState::Uploading { .. })
                             on:change=on_scan_file
                         />
-                        {move || match ocr_state.get() {
-                            OcrState::Idle => view! { <span></span> }.into_any(),
-                            OcrState::Processing { filename } => view! {
-                                <div class="ocr-status ocr-status--processing" role="status" aria-live="polite">
-                                    <span class="ocr-spinner" aria-hidden="true"></span>
-                                    <span>{format!("Procesando «{filename}» con Ollama local...")}</span>
-                                </div>
-                            }.into_any(),
-                            OcrState::Success { message } => view! {
-                                <div class="ocr-status ocr-status--success" role="status" aria-live="polite">
-                                    <span>{message}</span>
-                                </div>
-                            }.into_any(),
-                            OcrState::Error { message } => view! {
-                                <div class="ocr-status ocr-status--error" role="alert" aria-live="assertive">
-                                    <span>{message}</span>
-                                </div>
-                            }.into_any(),
+                        {move || {
+                            let state = ocr_state.get();
+                            let msg = match &state {
+                                UploadState::Uploading { filename } => {
+                                    format!("Subiendo y procesando «{filename}»...")
+                                }
+                                _ => String::new(),
+                            };
+                            render_upload_status(state, &msg)
                         }}
+                    </div>
+
+                    <div
+                        class="upload-zone"
+                        id="cover-upload-zone"
+                        aria-busy=move || matches!(cover_state.get(), UploadState::Uploading { .. })
+                    >
+                        <h2>"Foto de la receta"</h2>
+                        <p class="muted prose" style="margin:0 0 1rem;">
+                            "Opcional. Sube una foto del plato terminado para mostrarla en la tarjeta y en el detalle."
+                        </p>
+                        <input
+                            id="cover-file-input"
+                            type="file"
+                            accept="image/*"
+                            prop:disabled=move || matches!(cover_state.get(), UploadState::Uploading { .. })
+                            on:change=on_cover_file
+                        />
+                        {move || {
+                            let state = cover_state.get();
+                            let msg = match &state {
+                                UploadState::Uploading { filename } => {
+                                    format!("Subiendo «{filename}»...")
+                                }
+                                _ => String::new(),
+                            };
+                            render_upload_status(state, &msg)
+                        }}
+                        {move || image_url.get().map(|url| view! {
+                            <div class="upload-preview">
+                                <img src=url alt="Vista previa de la receta" class="upload-preview-img"/>
+                                <button
+                                    type="button"
+                                    class="btn btn-outline"
+                                    on:click=move |_| {
+                                        set_image_url.set(None);
+                                        _set_cover_state.set(UploadState::Idle);
+                                    }
+                                >
+                                    "Quitar foto"
+                                </button>
+                            </div>
+                        })}
                     </div>
 
                     <form on:submit=move |ev| {
                         ev.prevent_default();
+                        if submitting.get_untracked() || is_uploading() {
+                            return;
+                        }
                         set_error_msg.set(None);
+                        set_submitting.set(true);
 
                         let parsed_ings = ingredients
-                            .get()
+                            .get_untracked()
                             .into_iter()
-                            .filter(|r| !r.name.trim().is_empty())
+                            .filter(|r| !r.name.get_untracked().trim().is_empty())
                             .map(|r| NewIngredient {
-                                name: r.name,
-                                quantity: r.quantity.trim().parse::<f64>().ok(),
-                                unit: r.unit,
-                                amount_text: r.amount_text,
+                                name: r.name.get_untracked(),
+                                quantity: r.quantity.get_untracked().trim().parse::<f64>().ok(),
+                                unit: r.unit.get_untracked(),
+                                amount_text: r.amount_text.get_untracked(),
                                 notes: None,
                             })
                             .collect();
 
                         let parsed_insts = instructions
-                            .get()
+                            .get_untracked()
                             .into_iter()
-                            .filter(|r| !r.text.trim().is_empty())
+                            .filter(|r| !r.text.get_untracked().trim().is_empty())
                             .map(|r| NewInstruction {
-                                text: r.text,
-                                duration_minutes: r.duration_minutes.trim().parse::<i32>().ok(),
+                                text: r.text.get_untracked(),
+                                duration_minutes: r
+                                    .duration_minutes
+                                    .get_untracked()
+                                    .trim()
+                                    .parse::<i32>()
+                                    .ok(),
                                 temperature: None,
                             })
                             .collect();
 
                         let tags = tags_input
-                            .get()
+                            .get_untracked()
                             .split(',')
                             .map(|t| t.trim().to_string())
                             .filter(|t| !t.is_empty())
                             .collect();
 
                         let req = CreateRecipeRequest {
-                            title: title.get(),
-                            description: description.get(),
-                            prep_time: prep_time.get().trim().parse().unwrap_or(0),
-                            cook_time: cook_time.get().trim().parse().unwrap_or(0),
-                            servings: servings.get().trim().parse().unwrap_or(1).max(1),
-                            difficulty: Difficulty::parse(&difficulty.get()).unwrap_or(Difficulty::Medium),
-                            category: category.get(),
-                            cuisine: cuisine.get(),
-                            image_url: None,
-                            source_scan_upload_id: scan_upload_id.get(),
+                            title: title.get_untracked(),
+                            description: description.get_untracked(),
+                            prep_time: prep_time.get_untracked().trim().parse().unwrap_or(0),
+                            cook_time: cook_time.get_untracked().trim().parse().unwrap_or(0),
+                            servings: servings.get_untracked().trim().parse().unwrap_or(1).max(1),
+                            difficulty: Difficulty::parse(&difficulty.get_untracked())
+                                .unwrap_or(Difficulty::Medium),
+                            category: category.get_untracked(),
+                            cuisine: cuisine.get_untracked(),
+                            image_url: image_url.get_untracked(),
+                            source_scan_upload_id: scan_upload_id.get_untracked(),
                             ingredients: parsed_ings,
                             instructions: parsed_insts,
                             tags,
@@ -384,50 +602,48 @@ pub fn RecipeFormPage() -> AnyView {
                                 <button
                                     type="button"
                                     class="btn btn-outline"
-                                    on:click=move |_| set_ingredients.update(|v| v.push(IngredientRow::default()))
+                                    on:click=move |_| {
+                                        let id = alloc_row_id();
+                                        set_ingredients.update(|v| v.push(IngredientRow::new(id)));
+                                    }
                                 >
                                     "Añadir ingrediente"
                                 </button>
                             </div>
-                            {move || ingredients.get().into_iter().enumerate().map(|(idx, row)| {
-                                view! {
-                                    <div class="row-actions" style="margin-bottom:0.65rem;">
-                                        <input
-                                            type="text"
-                                            placeholder="Ingrediente"
-                                            class="inline-input"
-                                            style="flex:2; min-width:180px;"
-                                            prop:value=row.name
-                                            on:input=move |ev| {
-                                                let val = event_target_value(&ev);
-                                                set_ingredients.update(|list| if let Some(item) = list.get_mut(idx) { item.name = val; });
-                                            }
-                                        />
-                                        <input
-                                            type="text"
-                                            placeholder="Cant."
-                                            class="inline-input tabular"
-                                            style="width:84px;"
-                                            prop:value=row.quantity
-                                            on:input=move |ev| {
-                                                let val = event_target_value(&ev);
-                                                set_ingredients.update(|list| if let Some(item) = list.get_mut(idx) { item.quantity = val; });
-                                            }
-                                        />
-                                        <input
-                                            type="text"
-                                            placeholder="Unidad"
-                                            class="inline-input"
-                                            style="width:92px;"
-                                            prop:value=row.unit
-                                            on:input=move |ev| {
-                                                let val = event_target_value(&ev);
-                                                set_ingredients.update(|list| if let Some(item) = list.get_mut(idx) { item.unit = val; });
-                                            }
-                                        />
-                                    </div>
+                            <For
+                                each=move || ingredients.get()
+                                key=|row| row.id
+                                children=move |row| {
+                                    view! {
+                                        <div class="row-actions" style="margin-bottom:0.65rem;">
+                                            <input
+                                                type="text"
+                                                placeholder="Ingrediente"
+                                                class="inline-input"
+                                                style="flex:2; min-width:180px;"
+                                                prop:value=move || row.name.get()
+                                                on:input=move |ev| row.name.set(event_target_value(&ev))
+                                            />
+                                            <input
+                                                type="text"
+                                                placeholder="Cant."
+                                                class="inline-input tabular"
+                                                style="width:84px;"
+                                                prop:value=move || row.quantity.get()
+                                                on:input=move |ev| row.quantity.set(event_target_value(&ev))
+                                            />
+                                            <input
+                                                type="text"
+                                                placeholder="Unidad"
+                                                class="inline-input"
+                                                style="width:92px;"
+                                                prop:value=move || row.unit.get()
+                                                on:input=move |ev| row.unit.set(event_target_value(&ev))
+                                            />
+                                        </div>
+                                    }
                                 }
-                            }).collect_view()}
+                            />
                         </div>
 
                         <div class="form-section">
@@ -436,45 +652,62 @@ pub fn RecipeFormPage() -> AnyView {
                                 <button
                                     type="button"
                                     class="btn btn-outline"
-                                    on:click=move |_| set_instructions.update(|v| v.push(InstructionRow::default()))
+                                    on:click=move |_| {
+                                        let id = alloc_row_id();
+                                        set_instructions.update(|v| v.push(InstructionRow::new(id)));
+                                    }
                                 >
                                     "Añadir paso"
                                 </button>
                             </div>
-                            {move || instructions.get().into_iter().enumerate().map(|(idx, row)| {
-                                view! {
-                                    <div class="row-actions" style="margin-bottom:0.65rem;">
-                                        <input
-                                            type="text"
-                                            placeholder=format!("Paso {}", idx + 1)
-                                            class="inline-input"
-                                            style="flex:3; min-width:220px;"
-                                            prop:value=row.text
-                                            on:input=move |ev| {
-                                                let val = event_target_value(&ev);
-                                                set_instructions.update(|list| if let Some(item) = list.get_mut(idx) { item.text = val; });
-                                            }
-                                        />
-                                        <input
-                                            type="number"
-                                            placeholder="Min"
-                                            class="inline-input tabular"
-                                            style="width:88px;"
-                                            prop:value=row.duration_minutes
-                                            on:input=move |ev| {
-                                                let val = event_target_value(&ev);
-                                                set_instructions.update(|list| if let Some(item) = list.get_mut(idx) { item.duration_minutes = val; });
-                                            }
-                                        />
-                                    </div>
+                            <For
+                                each=move || instructions.get()
+                                key=|row| row.id
+                                children=move |row| {
+                                    view! {
+                                        <div class="row-actions" style="margin-bottom:0.65rem;">
+                                            <input
+                                                type="text"
+                                                placeholder="Describe este paso"
+                                                class="inline-input"
+                                                style="flex:3; min-width:220px;"
+                                                prop:value=move || row.text.get()
+                                                on:input=move |ev| row.text.set(event_target_value(&ev))
+                                            />
+                                            <input
+                                                type="number"
+                                                placeholder="Min"
+                                                class="inline-input tabular"
+                                                style="width:88px;"
+                                                prop:value=move || row.duration_minutes.get()
+                                                on:input=move |ev| row.duration_minutes.set(event_target_value(&ev))
+                                            />
+                                        </div>
+                                    }
                                 }
-                            }).collect_view()}
+                            />
                         </div>
 
-                        {move || error_msg.get().map(|err| view! { <p class="error-text">{err}</p> })}
+                        {move || error_msg.get().map(|err| view! {
+                            <div class="auth-alert" role="alert">{err}</div>
+                        })}
 
                         <div class="form-section">
-                            <button type="submit" class="btn">"Guardar receta"</button>
+                            <button
+                                type="submit"
+                                class="btn"
+                                prop:disabled=move || submitting.get() || is_uploading()
+                            >
+                                {move || {
+                                    if submitting.get() {
+                                        "Guardando..."
+                                    } else if is_uploading() {
+                                        "Esperando subida de imagen..."
+                                    } else {
+                                        "Guardar receta"
+                                    }
+                                }}
+                            </button>
                         </div>
                     </form>
                 </div>

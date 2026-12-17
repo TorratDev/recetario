@@ -170,6 +170,10 @@ pub fn RecipeDetailPage() -> AnyView {
                                             <p class="muted prose" style="margin:0;">{r.description.clone()}</p>
                                         })}
 
+                                        {r.image_url.clone().map(|url| view! {
+                                            <img src=url alt=r.title.clone() class="recipe-detail-cover"/>
+                                        })}
+
                                         <div class="recipe-meta-strip tabular">
                                             <span>{format!("Preparación: {} min", r.prep_time)}</span>
                                             <span>{format!("Cocción: {} min", r.cook_time)}</span>

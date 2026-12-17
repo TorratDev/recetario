@@ -892,17 +892,44 @@ p, li {
   padding: 2rem;
 }
 
-.ocr-zone {
+.ocr-zone,
+.upload-zone {
   background: var(--surface-subtle);
   border: 1px dashed var(--accent);
   border-radius: var(--radius);
   padding: 1.5rem;
-  margin: 1.5rem 0 2rem;
+  margin: 1.5rem 0 1.5rem;
 }
 
-.ocr-zone h2 {
+.ocr-zone h2,
+.upload-zone h2 {
   font-size: var(--text-body);
   margin-bottom: 0.35rem;
+}
+
+.upload-preview {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+}
+
+.upload-preview-img {
+  width: 120px;
+  height: 80px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.recipe-detail-cover {
+  width: 100%;
+  max-height: 420px;
+  object-fit: cover;
+  border-radius: var(--radius);
+  margin-top: 1.25rem;
+  border: 1px solid var(--border);
 }
 
 .ocr-status {
@@ -915,6 +942,29 @@ p, li {
   font-size: var(--text-sm);
   font-weight: 500;
   border: 1px solid var(--border);
+}
+
+.ocr-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.ocr-status--success .ocr-status-icon {
+  background: #ABEFC6;
+  color: var(--success);
+}
+
+.ocr-status--error .ocr-status-icon {
+  background: #FECDCA;
+  color: var(--danger);
 }
 
 .ocr-status[hidden] {
