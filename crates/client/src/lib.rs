@@ -1,9 +1,9 @@
 use recetario_core::{
     AddRecipeToCollectionRequest, AddRecipeToShoppingListRequest, AddShoppingItemRequest,
-    ApiErrorBody, AuthResponse, Collection, CreateCollectionRequest, CreateRecipeRequest,
-    LoginRequest, Paginated, RecipeDetail, RecipeSearchQuery, RecipeSummary, RefreshRequest,
-    RegisterRequest, ShareLinkResponse, ShoppingListItem, ToggleShoppingItemRequest,
-    UpdateCollectionRequest, UpdateRecipeRequest,
+    ApiErrorBody, AuthResponse, BatchCreateRecipesRequest, BatchCreateRecipesResponse, Collection,
+    CreateCollectionRequest, CreateRecipeRequest, LoginRequest, Paginated, RecipeDetail,
+    RecipeSearchQuery, RecipeSummary, RefreshRequest, RegisterRequest, ShareLinkResponse,
+    ShoppingListItem, ToggleShoppingItemRequest, UpdateCollectionRequest, UpdateRecipeRequest,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
@@ -163,6 +163,14 @@ impl RecetarioClient {
         req: &CreateRecipeRequest,
     ) -> Result<RecipeDetail, ClientError> {
         self.send_json(self.json_req(Method::POST, "/api/v1/recipes", req))
+            .await
+    }
+
+    pub async fn create_recipes_batch(
+        &self,
+        req: &BatchCreateRecipesRequest,
+    ) -> Result<BatchCreateRecipesResponse, ClientError> {
+        self.send_json(self.json_req(Method::POST, "/api/v1/recipes/batch", req))
             .await
     }
 

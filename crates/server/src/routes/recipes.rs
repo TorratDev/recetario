@@ -3,8 +3,9 @@ use axum::http::StatusCode;
 use axum::Json;
 use chrono::{DateTime, Utc};
 use recetario_core::{
-    CreateRecipeRequest, Difficulty, Ingredient, Instruction, Paginated, RecipeDetail,
-    RecipeSearchQuery, RecipeSummary, ShareLinkResponse, UpdateRecipeRequest,
+    BatchCreateRecipesRequest, BatchCreateRecipesResponse, CreateRecipeRequest, Difficulty,
+    Ingredient, Instruction, Paginated, RecipeDetail, RecipeSearchQuery, RecipeSummary,
+    ShareLinkResponse, UpdateRecipeRequest,
 };
 use sqlx::{QueryBuilder, Row, Sqlite};
 use uuid::Uuid;
@@ -249,26 +250,21 @@ pub async fn get_recipe(
     Ok(Json(recipe))
 }
 
-pub async fn create_recipe(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Json(req): Json<CreateRecipeRequest>,
-) -> Result<(StatusCode, Json<RecipeDetail>), AppError> {
-    if let Err(errs) = req.validate() {
-        return Err(AppError::Validation(errs));
-    }
-
+async fn insert_recipe_in_tx(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    user_id: &str,
+    req: &CreateRecipeRequest,
+) -> Result<String, AppError> {
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let tags = normalize_tags(&req.tags);
 
-    let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO recipes (id, user_id, title, description, prep_time, cook_time, servings, difficulty, category, cuisine, image_url, source_scan_upload_id, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
-    .bind(&auth.user_id)
+    .bind(user_id)
     .bind(req.title.trim())
     .bind(req.description.trim())
     .bind(req.prep_time)
@@ -281,7 +277,7 @@ pub async fn create_recipe(
     .bind(req.source_scan_upload_id.as_deref().map(str::trim).filter(|s| !s.is_empty()))
     .bind(&now)
     .bind(&now)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
 
     for (idx, ing) in req.ingredients.iter().enumerate() {
@@ -297,7 +293,7 @@ pub async fn create_recipe(
         .bind(ing.amount_text.trim())
         .bind(ing.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()))
         .bind((idx + 1) as i32)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
 
@@ -312,7 +308,7 @@ pub async fn create_recipe(
         .bind((idx + 1) as i32)
         .bind(inst.duration_minutes)
         .bind(inst.temperature)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
 
@@ -320,14 +316,53 @@ pub async fn create_recipe(
         sqlx::query("INSERT INTO recipe_tags (recipe_id, tag) VALUES (?, ?)")
             .bind(&id)
             .bind(tag)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
 
+    Ok(id)
+}
+
+pub async fn create_recipe(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<CreateRecipeRequest>,
+) -> Result<(StatusCode, Json<RecipeDetail>), AppError> {
+    if let Err(errs) = req.validate() {
+        return Err(AppError::Validation(errs));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let id = insert_recipe_in_tx(&mut tx, &auth.user_id, &req).await?;
     tx.commit().await?;
 
     let detail = load_recipe_detail(&state.pool, &id, Some(&auth.user_id)).await?;
     Ok((StatusCode::CREATED, Json(detail)))
+}
+
+pub async fn create_recipes_batch(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<BatchCreateRecipesRequest>,
+) -> Result<(StatusCode, Json<BatchCreateRecipesResponse>), AppError> {
+    if let Err(errs) = req.validate() {
+        return Err(AppError::Validation(errs));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let mut created_ids = Vec::with_capacity(req.recipes.len());
+    for recipe in &req.recipes {
+        let id = insert_recipe_in_tx(&mut tx, &auth.user_id, recipe).await?;
+        created_ids.push(id);
+    }
+    tx.commit().await?;
+
+    let mut recipes = Vec::with_capacity(created_ids.len());
+    for id in &created_ids {
+        recipes.push(load_recipe_detail(&state.pool, id, Some(&auth.user_id)).await?);
+    }
+
+    Ok((StatusCode::CREATED, Json(BatchCreateRecipesResponse { recipes })))
 }
 
 pub async fn update_recipe(

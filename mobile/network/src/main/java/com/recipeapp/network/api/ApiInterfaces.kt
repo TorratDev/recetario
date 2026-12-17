@@ -3,6 +3,8 @@ package com.recipeapp.network.api
 import com.recipeapp.network.dto.AddRecipeToShoppingListRequestDto
 import com.recipeapp.network.dto.AddShoppingItemRequestDto
 import com.recipeapp.network.dto.AuthResponseDto
+import com.recipeapp.network.dto.BatchCreateRecipesRequestDto
+import com.recipeapp.network.dto.BatchCreateRecipesResponseDto
 import com.recipeapp.network.dto.CreateRecipeRequestDto
 import com.recipeapp.network.dto.LoginRequestDto
 import com.recipeapp.network.dto.OcrRecipeDraftResponseDto
@@ -52,6 +54,9 @@ interface RecipeApi {
 
     @POST("recipes")
     suspend fun createRecipe(@Body request: CreateRecipeRequestDto): RecipeDto
+
+    @POST("recipes/batch")
+    suspend fun createRecipesBatch(@Body request: BatchCreateRecipesRequestDto): BatchCreateRecipesResponseDto
 
     @Multipart
     @POST("recipes/ocr")

@@ -229,6 +229,10 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::ocr::scan_handwritten_recipe),
         )
         .route(
+            "/recipes/batch",
+            post(routes::recipes::create_recipes_batch),
+        )
+        .route(
             "/recipes/{id}",
             get(routes::recipes::get_recipe)
                 .put(routes::recipes::update_recipe)

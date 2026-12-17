@@ -36,25 +36,44 @@ struct OllamaResponseMessage {
     content: String,
 }
 
-const OCR_PROMPT: &str = r#"You are a culinary transcription assistant. Read the recipe in this photo (handwritten or printed, in Spanish or English) and return ONLY a valid JSON object matching this exact schema:
-{
-  "title": "string",
-  "description": "string",
-  "prep_time": 0,
-  "cook_time": 0,
-  "servings": 4,
-  "difficulty": "easy" | "medium" | "hard",
-  "category": "string",
-  "cuisine": "string",
-  "ingredients": [
-    { "name": "string", "quantity": 200.0, "unit": "g", "amount_text": "200 g", "notes": null }
-  ],
-  "instructions": [
-    { "text": "string", "duration_minutes": null, "temperature": null }
-  ],
-  "tags": ["string"]
+#[derive(Deserialize)]
+struct OcrRecipesEnvelope {
+    recipes: Vec<CreateRecipeRequest>,
 }
-Preserve the original language of the recipe (Spanish if written in Spanish). If a numeric quantity is unclear (e.g. "al gusto"), set "quantity": null and put the phrase in "amount_text"."#;
+
+const OCR_PROMPT: &str = r#"You are a culinary transcription assistant. Read ALL recipes visible in this photo (handwritten or printed, in Spanish or English — there may be one recipe or multiple recipes on the same page/image) and return ONLY a valid JSON object matching this exact schema:
+{
+  "recipes": [
+    {
+      "title": "string",
+      "description": "string",
+      "prep_time": 0,
+      "cook_time": 0,
+      "servings": 4,
+      "difficulty": "easy" | "medium" | "hard",
+      "category": "string",
+      "cuisine": "string",
+      "ingredients": [
+        { "name": "string", "quantity": 200.0, "unit": "g", "amount_text": "200 g", "notes": null }
+      ],
+      "instructions": [
+        { "text": "string", "duration_minutes": null, "temperature": null }
+      ],
+      "tags": ["string"]
+    }
+  ]
+}
+Preserve the original language of each recipe (Spanish if written in Spanish). Extract every distinct recipe into its own element in "recipes". If a numeric quantity is unclear (e.g. "al gusto"), set "quantity": null and put the phrase in "amount_text"."#;
+
+fn parse_ocr_drafts(content: &str) -> Result<Vec<CreateRecipeRequest>, serde_json::Error> {
+    if let Ok(envelope) = serde_json::from_str::<OcrRecipesEnvelope>(content) {
+        return Ok(envelope.recipes);
+    }
+    if let Ok(list) = serde_json::from_str::<Vec<CreateRecipeRequest>>(content) {
+        return Ok(list);
+    }
+    serde_json::from_str::<CreateRecipeRequest>(content).map(|single| vec![single])
+}
 
 pub async fn scan_handwritten_recipe(
     State(state): State<AppState>,
@@ -111,18 +130,30 @@ pub async fn scan_handwritten_recipe(
         )
     })?;
 
-    let mut draft: CreateRecipeRequest = serde_json::from_str(&chat_resp.message.content)
-        .map_err(|e| {
-            tracing::error!(error = %e, content = %chat_resp.message.content, "Ollama returned non-schema JSON for recipe OCR");
-            AppError::BadGateway(
-                "No se pudo interpretar una receta válida a partir de la imagen.".to_string(),
-            )
-        })?;
+    let mut drafts = parse_ocr_drafts(&chat_resp.message.content).map_err(|e| {
+        tracing::error!(error = %e, content = %chat_resp.message.content, "Ollama returned non-schema JSON for recipe OCR");
+        AppError::BadGateway(
+            "No se pudo interpretar una receta válida a partir de la imagen.".to_string(),
+        )
+    })?;
 
-    draft.source_scan_upload_id = Some(upload.id.clone());
+    if drafts.is_empty() {
+        tracing::error!(content = %chat_resp.message.content, "Ollama returned empty recipe list for OCR");
+        return Err(AppError::BadGateway(
+            "No se pudo interpretar ninguna receta válida a partir de la imagen.".to_string(),
+        ));
+    }
+
+    for draft in &mut drafts {
+        draft.source_scan_upload_id = Some(upload.id.clone());
+        draft.servings = draft.servings.max(1);
+    }
+
+    let primary = drafts[0].clone();
 
     Ok(Json(OcrRecipeDraftResponse {
-        draft,
+        draft: primary,
+        drafts,
         source_scan_upload_id: upload.id,
         scan_url: upload.url,
     }))
@@ -195,5 +226,65 @@ mod tests {
         let body: ApiErrorBody = resp.json().await.unwrap();
         assert_eq!(body.code, "UNAUTHORIZED");
         assert!(!body.message.is_empty());
+    }
+
+    #[test]
+    fn parse_ocr_drafts_supports_multi_recipe_envelope() {
+        let json = r#"{
+            "recipes": [
+                { "title": "Tortilla de patatas", "servings": 4 },
+                { "title": "Gazpacho andaluz", "servings": 2 }
+            ]
+        }"#;
+        let drafts = parse_ocr_drafts(json).unwrap();
+        assert_eq!(drafts.len(), 2);
+        assert_eq!(drafts[0].title, "Tortilla de patatas");
+        assert_eq!(drafts[1].title, "Gazpacho andaluz");
+    }
+
+    #[test]
+    fn parse_ocr_drafts_supports_single_recipe_envelope() {
+        let json = r#"{ "recipes": [{ "title": "Paella" }] }"#;
+        let drafts = parse_ocr_drafts(json).unwrap();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].title, "Paella");
+    }
+
+    #[test]
+    fn parse_ocr_drafts_supports_bare_array_fallback() {
+        let json = r#"[{ "title": "Receta A" }, { "title": "Receta B" }]"#;
+        let drafts = parse_ocr_drafts(json).unwrap();
+        assert_eq!(drafts.len(), 2);
+        assert_eq!(drafts[0].title, "Receta A");
+        assert_eq!(drafts[1].title, "Receta B");
+    }
+
+    #[test]
+    fn parse_ocr_drafts_supports_legacy_single_object_fallback() {
+        let json = r#"{ "title": "Salmorejo", "servings": 3 }"#;
+        let drafts = parse_ocr_drafts(json).unwrap();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].title, "Salmorejo");
+    }
+
+    #[test]
+    fn parse_ocr_drafts_returns_empty_vec_when_recipes_array_empty() {
+        let json = r#"{ "recipes": [] }"#;
+        let drafts = parse_ocr_drafts(json).unwrap();
+        assert!(drafts.is_empty());
+    }
+
+    #[test]
+    fn ocr_response_deserializes_legacy_json_without_drafts_field() {
+        let raw = r#"{
+            "draft": { "title": "Tortilla" },
+            "source_scan_upload_id": "u1",
+            "scan_url": "/uploads/u1"
+        }"#;
+        let resp: OcrRecipeDraftResponse = serde_json::from_str(raw).unwrap();
+        assert!(resp.drafts.is_empty());
+        let drafts = resp.into_drafts();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].title, "Tortilla");
     }
 }

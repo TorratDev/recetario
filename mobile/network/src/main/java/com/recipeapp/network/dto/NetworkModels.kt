@@ -143,8 +143,17 @@ data class CreateRecipeRequestDto(
 
 data class OcrRecipeDraftResponseDto(
     @SerializedName("draft") val draft: CreateRecipeRequestDto,
+    @SerializedName("drafts") val drafts: List<CreateRecipeRequestDto>? = null,
     @SerializedName("source_scan_upload_id") val sourceScanUploadId: String,
     @SerializedName("scan_url") val scanUrl: String
+)
+
+data class BatchCreateRecipesRequestDto(
+    @SerializedName("recipes") val recipes: List<CreateRecipeRequestDto>
+)
+
+data class BatchCreateRecipesResponseDto(
+    @SerializedName("recipes") val recipes: List<RecipeDto>
 )
 
 // --- Shopping List ---

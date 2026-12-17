@@ -198,6 +198,87 @@ mod ssr_helpers {
             created_at: parse_dt(&created_at),
         })
     }
+
+    pub async fn insert_recipe_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        user_id: &str,
+        req: &super::CreateRecipeRequest,
+    ) -> Result<String, ServerFnError> {
+        use uuid::Uuid;
+
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO recipes (id, user_id, title, description, prep_time, cook_time, servings, difficulty, category, cuisine, image_url, source_scan_upload_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(user_id)
+        .bind(req.title.trim())
+        .bind(req.description.trim())
+        .bind(req.prep_time)
+        .bind(req.cook_time)
+        .bind(req.servings)
+        .bind(req.difficulty.as_str())
+        .bind(req.category.trim())
+        .bind(req.cuisine.trim())
+        .bind(req.image_url.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(req.source_scan_upload_id.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| ServerFnError::new(e.to_string()))?;
+
+        for (idx, ing) in req.ingredients.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO ingredients (id, recipe_id, name, quantity, unit, amount_text, notes, position)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&id)
+            .bind(ing.name.trim())
+            .bind(ing.quantity)
+            .bind(ing.unit.trim())
+            .bind(ing.amount_text.trim())
+            .bind(ing.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .bind((idx + 1) as i32)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| ServerFnError::new(e.to_string()))?;
+        }
+
+        for (idx, inst) in req.instructions.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO instructions (id, recipe_id, text, position, duration_minutes, temperature)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&id)
+            .bind(inst.text.trim())
+            .bind((idx + 1) as i32)
+            .bind(inst.duration_minutes)
+            .bind(inst.temperature)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| ServerFnError::new(e.to_string()))?;
+        }
+
+        for tag in &req.tags {
+            let t = tag.trim().to_ascii_lowercase();
+            if !t.is_empty() {
+                sqlx::query("INSERT OR IGNORE INTO recipe_tags (recipe_id, tag) VALUES (?, ?)")
+                    .bind(&id)
+                    .bind(t)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(|e| ServerFnError::new(e.to_string()))?;
+            }
+        }
+
+        Ok(id)
+    }
 }
 
 #[server(prefix = "/fn")]
@@ -287,88 +368,45 @@ pub async fn get_recipe_fn(id: String) -> Result<RecipeDetail, ServerFnError> {
 
 #[server(prefix = "/fn", input = Json)]
 pub async fn create_recipe_fn(req: CreateRecipeRequest) -> Result<RecipeDetail, ServerFnError> {
-    use chrono::Utc;
-    use uuid::Uuid;
-
     let user = ssr_helpers::require_user()?;
     if let Err(errs) = req.validate() {
         return Err(ServerFnError::new(errs.join(", ")));
     }
     let pool = ssr_helpers::pool()?;
-    let id = Uuid::new_v4().to_string();
-    let now = Utc::now().to_rfc3339();
 
     let mut tx = pool.begin().await.map_err(|e| ServerFnError::new(e.to_string()))?;
-    sqlx::query(
-        "INSERT INTO recipes (id, user_id, title, description, prep_time, cook_time, servings, difficulty, category, cuisine, image_url, source_scan_upload_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&id)
-    .bind(&user.id)
-    .bind(req.title.trim())
-    .bind(req.description.trim())
-    .bind(req.prep_time)
-    .bind(req.cook_time)
-    .bind(req.servings)
-    .bind(req.difficulty.as_str())
-    .bind(req.category.trim())
-    .bind(req.cuisine.trim())
-    .bind(req.image_url.as_deref().map(str::trim).filter(|s| !s.is_empty()))
-    .bind(req.source_scan_upload_id.as_deref().map(str::trim).filter(|s| !s.is_empty()))
-    .bind(&now)
-    .bind(&now)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| ServerFnError::new(e.to_string()))?;
-
-    for (idx, ing) in req.ingredients.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO ingredients (id, recipe_id, name, quantity, unit, amount_text, notes, position)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(&id)
-        .bind(ing.name.trim())
-        .bind(ing.quantity)
-        .bind(ing.unit.trim())
-        .bind(ing.amount_text.trim())
-        .bind(ing.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()))
-        .bind((idx + 1) as i32)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ServerFnError::new(e.to_string()))?;
-    }
-
-    for (idx, inst) in req.instructions.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO instructions (id, recipe_id, text, position, duration_minutes, temperature)
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(&id)
-        .bind(inst.text.trim())
-        .bind((idx + 1) as i32)
-        .bind(inst.duration_minutes)
-        .bind(inst.temperature)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ServerFnError::new(e.to_string()))?;
-    }
-
-    for tag in &req.tags {
-        let t = tag.trim().to_ascii_lowercase();
-        if !t.is_empty() {
-            sqlx::query("INSERT OR IGNORE INTO recipe_tags (recipe_id, tag) VALUES (?, ?)")
-                .bind(&id)
-                .bind(t)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| ServerFnError::new(e.to_string()))?;
-        }
-    }
-
+    let id = ssr_helpers::insert_recipe_in_tx(&mut tx, &user.id, &req).await?;
     tx.commit().await.map_err(|e| ServerFnError::new(e.to_string()))?;
+
     ssr_helpers::load_recipe_detail(&pool, &id, Some(&user.id)).await
+}
+
+#[server(prefix = "/fn", input = Json)]
+pub async fn create_recipes_batch_fn(
+    recipes: Vec<CreateRecipeRequest>,
+) -> Result<Vec<RecipeDetail>, ServerFnError> {
+    use recetario_core::BatchCreateRecipesRequest;
+
+    let user = ssr_helpers::require_user()?;
+    let batch = BatchCreateRecipesRequest { recipes };
+    if let Err(errs) = batch.validate() {
+        return Err(ServerFnError::new(errs.join(", ")));
+    }
+    let pool = ssr_helpers::pool()?;
+
+    let mut tx = pool.begin().await.map_err(|e| ServerFnError::new(e.to_string()))?;
+    let mut created_ids = Vec::with_capacity(batch.recipes.len());
+    for recipe in &batch.recipes {
+        let id = ssr_helpers::insert_recipe_in_tx(&mut tx, &user.id, recipe).await?;
+        created_ids.push(id);
+    }
+    tx.commit().await.map_err(|e| ServerFnError::new(e.to_string()))?;
+
+    let mut details = Vec::with_capacity(created_ids.len());
+    for id in &created_ids {
+        details.push(ssr_helpers::load_recipe_detail(&pool, id, Some(&user.id)).await?);
+    }
+    Ok(details)
 }
 
 #[server(prefix = "/fn")]

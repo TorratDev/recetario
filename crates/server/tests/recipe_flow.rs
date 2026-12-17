@@ -4,8 +4,9 @@ use http_body_util::BodyExt;
 use image::{ImageFormat, Rgba, RgbaImage};
 use leptos::server_fn::ServerFn;
 use recetario_core::{
-    AddRecipeToShoppingListRequest, CreateRecipeRequest, Difficulty, NewIngredient, NewInstruction,
-    RecipeDetail, RecipeSummary, ShoppingListItem, UploadInfo,
+    AddRecipeToShoppingListRequest, BatchCreateRecipesRequest, BatchCreateRecipesResponse,
+    CreateRecipeRequest, Difficulty, NewIngredient, NewInstruction, Paginated, RecipeDetail,
+    RecipeSummary, ShoppingListItem, UploadInfo,
 };
 use recetario_server::{AppState, build_router, db, default_leptos_options};
 use recetario_web::server_fns::{CreateRecipeFn, ListRecipesFn};
@@ -237,6 +238,155 @@ async fn upload_image_endpoint_returns_upload_info_and_serves_file() {
             .and_then(|v| v.to_str().ok()),
         Some("image/webp")
     );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn batch_create_recipes_creates_all_atomically_and_rejects_invalid_batches() {
+    let temp_dir = std::env::temp_dir().join(format!("recetario-batch-{}", Uuid::new_v4()));
+    let app = test_app(temp_dir.clone()).await;
+    let cookie = register_and_get_cookie(&app).await;
+
+    // Empty batch -> 422
+    let empty_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/recipes/batch")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, &cookie)
+        .body(Body::from(
+            serde_json::to_string(&BatchCreateRecipesRequest { recipes: vec![] }).unwrap(),
+        ))
+        .unwrap();
+    let empty_resp = app.clone().oneshot(empty_req).await.unwrap();
+    assert_eq!(empty_resp.status(), StatusCode::BAD_REQUEST);
+
+    // Partially invalid batch -> 422 and zero recipes persisted
+    let invalid_batch = BatchCreateRecipesRequest {
+        recipes: vec![
+            CreateRecipeRequest {
+                title: "Receta válida".to_string(),
+                description: String::new(),
+                prep_time: 5,
+                cook_time: 10,
+                servings: 2,
+                difficulty: Difficulty::Easy,
+                category: String::new(),
+                cuisine: String::new(),
+                image_url: None,
+                source_scan_upload_id: None,
+                ingredients: vec![],
+                instructions: vec![],
+                tags: vec![],
+            },
+            CreateRecipeRequest {
+                title: "   ".to_string(),
+                description: String::new(),
+                prep_time: 0,
+                cook_time: 0,
+                servings: 1,
+                difficulty: Difficulty::Easy,
+                category: String::new(),
+                cuisine: String::new(),
+                image_url: None,
+                source_scan_upload_id: None,
+                ingredients: vec![],
+                instructions: vec![],
+                tags: vec![],
+            },
+        ],
+    };
+    let invalid_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/recipes/batch")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, &cookie)
+        .body(Body::from(serde_json::to_string(&invalid_batch).unwrap()))
+        .unwrap();
+    let invalid_resp = app.clone().oneshot(invalid_req).await.unwrap();
+    assert_eq!(invalid_resp.status(), StatusCode::BAD_REQUEST);
+
+    let list_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/recipes")
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let list_resp = app.clone().oneshot(list_req).await.unwrap();
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let list_bytes = list_resp.into_body().collect().await.unwrap().to_bytes();
+    let page: Paginated<RecipeSummary> = serde_json::from_slice(&list_bytes).unwrap();
+    assert_eq!(page.total, 0);
+
+    // Valid batch of 2 recipes -> 201 and both persisted
+    let valid_batch = BatchCreateRecipesRequest {
+        recipes: vec![
+            CreateRecipeRequest {
+                title: "Gazpacho andaluz".to_string(),
+                description: "Frío y refrescante".to_string(),
+                prep_time: 15,
+                cook_time: 0,
+                servings: 4,
+                difficulty: Difficulty::Easy,
+                category: "Sopas".to_string(),
+                cuisine: "Española".to_string(),
+                image_url: None,
+                source_scan_upload_id: None,
+                ingredients: vec![NewIngredient {
+                    name: "Tomate".to_string(),
+                    quantity: Some(1.0),
+                    unit: "kg".to_string(),
+                    amount_text: "1 kg".to_string(),
+                    notes: None,
+                }],
+                instructions: vec![NewInstruction {
+                    text: "Triturar todo.".to_string(),
+                    duration_minutes: None,
+                    temperature: None,
+                }],
+                tags: vec!["verano".to_string()],
+            },
+            CreateRecipeRequest {
+                title: "Salmorejo cordobés".to_string(),
+                description: "Cremoso".to_string(),
+                prep_time: 15,
+                cook_time: 0,
+                servings: 4,
+                difficulty: Difficulty::Easy,
+                category: "Sopas".to_string(),
+                cuisine: "Española".to_string(),
+                image_url: None,
+                source_scan_upload_id: None,
+                ingredients: vec![NewIngredient {
+                    name: "Pan".to_string(),
+                    quantity: Some(200.0),
+                    unit: "g".to_string(),
+                    amount_text: "200 g".to_string(),
+                    notes: None,
+                }],
+                instructions: vec![NewInstruction {
+                    text: "Emulsionar con aceite.".to_string(),
+                    duration_minutes: None,
+                    temperature: None,
+                }],
+                tags: vec!["verano".to_string()],
+            },
+        ],
+    };
+    let batch_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/recipes/batch")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, &cookie)
+        .body(Body::from(serde_json::to_string(&valid_batch).unwrap()))
+        .unwrap();
+    let batch_resp = app.clone().oneshot(batch_req).await.unwrap();
+    assert_eq!(batch_resp.status(), StatusCode::CREATED);
+    let batch_bytes = batch_resp.into_body().collect().await.unwrap().to_bytes();
+    let created: BatchCreateRecipesResponse = serde_json::from_slice(&batch_bytes).unwrap();
+    assert_eq!(created.recipes.len(), 2);
+    assert_eq!(created.recipes[0].title, "Gazpacho andaluz");
+    assert_eq!(created.recipes[1].title, "Salmorejo cordobés");
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

@@ -15,6 +15,7 @@ import com.recipeapp.domain.model.RecipeInstruction
 import com.recipeapp.domain.model.RecipeSummary
 import com.recipeapp.domain.repository.RecipeRepository
 import com.recipeapp.network.api.RecipeApi
+import com.recipeapp.network.dto.BatchCreateRecipesRequestDto
 import com.recipeapp.network.dto.CreateRecipeRequestDto
 import com.recipeapp.network.dto.IngredientDto
 import com.recipeapp.network.dto.InstructionDto
@@ -71,41 +72,51 @@ class RecipeRepositoryImpl @Inject constructor(
 
     override suspend fun createRecipe(recipe: NewRecipe): UiResult<Recipe> =
         runCatching {
-            recipeApi.createRecipe(
-                CreateRecipeRequestDto(
-                    title = recipe.title,
-                    description = recipe.description,
-                    prepTime = recipe.prepTime,
-                    cookTime = recipe.cookTime,
-                    servings = recipe.servings,
-                    difficulty = recipe.difficulty.ifBlank { "medium" },
-                    category = recipe.category,
-                    cuisine = recipe.cuisine,
-                    imageUrl = recipe.imageUrl,
-                    sourceScanUploadId = recipe.sourceScanUploadId,
-                    ingredients = recipe.ingredients.map {
-                        NewIngredientDto(
-                            name = it.name,
-                            quantity = it.quantity,
-                            unit = it.unit,
-                            amountText = it.amountText,
-                            notes = it.notes
-                        )
-                    },
-                    instructions = recipe.instructions.map {
-                        NewInstructionDto(
-                            text = it.text,
-                            durationMinutes = it.durationMinutes,
-                            temperature = it.temperature
-                        )
-                    },
-                    tags = recipe.tags
-                )
-            )
+            recipeApi.createRecipe(recipe.toDto())
         }.fold(
             onSuccess = { UiResult.Success(it.toDomain()) },
             onFailure = { it.toUiError(gson) }
         )
+
+    override suspend fun createRecipesBatch(recipes: List<NewRecipe>): UiResult<List<Recipe>> =
+        runCatching {
+            recipeApi.createRecipesBatch(
+                BatchCreateRecipesRequestDto(recipes = recipes.map { it.toDto() })
+            ).recipes.map { it.toDomain() }
+        }.fold(
+            onSuccess = { UiResult.Success(it) },
+            onFailure = { it.toUiError(gson) }
+        )
+
+    private fun NewRecipe.toDto() = CreateRecipeRequestDto(
+        title = title,
+        description = description,
+        prepTime = prepTime,
+        cookTime = cookTime,
+        servings = servings,
+        difficulty = difficulty.ifBlank { "medium" },
+        category = category,
+        cuisine = cuisine,
+        imageUrl = imageUrl,
+        sourceScanUploadId = sourceScanUploadId,
+        ingredients = ingredients.map {
+            NewIngredientDto(
+                name = it.name,
+                quantity = it.quantity,
+                unit = it.unit,
+                amountText = it.amountText,
+                notes = it.notes
+            )
+        },
+        instructions = instructions.map {
+            NewInstructionDto(
+                text = it.text,
+                durationMinutes = it.durationMinutes,
+                temperature = it.temperature
+            )
+        },
+        tags = tags
+    )
 
     override suspend fun scanHandwrittenRecipe(
         imageBytes: ByteArray,
@@ -179,37 +190,47 @@ class RecipeRepositoryImpl @Inject constructor(
         temperature = temperature
     )
 
-    private fun OcrRecipeDraftResponseDto.toDomain() = OcrRecipeDraft(
-        draft = NewRecipe(
-            title = draft.title,
-            description = draft.description,
-            prepTime = draft.prepTime,
-            cookTime = draft.cookTime,
-            servings = draft.servings.coerceAtLeast(1),
-            difficulty = draft.difficulty,
-            category = draft.category,
-            cuisine = draft.cuisine,
-            imageUrl = draft.imageUrl,
-            sourceScanUploadId = sourceScanUploadId,
-            ingredients = draft.ingredients.map {
-                NewIngredient(
-                    name = it.name,
-                    quantity = it.quantity,
-                    unit = it.unit,
-                    amountText = it.amountText,
-                    notes = it.notes
-                )
-            },
-            instructions = draft.instructions.map {
-                NewInstruction(
-                    text = it.text,
-                    durationMinutes = it.durationMinutes,
-                    temperature = it.temperature
-                )
-            },
-            tags = draft.tags
-        ),
-        sourceScanUploadId = sourceScanUploadId,
-        scanUrl = scanUrl
+    private fun CreateRecipeRequestDto.toDomain(scanUploadId: String) = NewRecipe(
+        title = title,
+        description = description,
+        prepTime = prepTime,
+        cookTime = cookTime,
+        servings = servings.coerceAtLeast(1),
+        difficulty = difficulty,
+        category = category,
+        cuisine = cuisine,
+        imageUrl = imageUrl,
+        sourceScanUploadId = scanUploadId,
+        ingredients = ingredients.map {
+            NewIngredient(
+                name = it.name,
+                quantity = it.quantity,
+                unit = it.unit,
+                amountText = it.amountText,
+                notes = it.notes
+            )
+        },
+        instructions = instructions.map {
+            NewInstruction(
+                text = it.text,
+                durationMinutes = it.durationMinutes,
+                temperature = it.temperature
+            )
+        },
+        tags = tags
     )
+
+    private fun OcrRecipeDraftResponseDto.toDomain(): OcrRecipeDraft {
+        val primary = draft.toDomain(sourceScanUploadId)
+        val mappedDrafts = drafts
+            ?.takeIf { it.isNotEmpty() }
+            ?.map { it.toDomain(sourceScanUploadId) }
+            ?: listOf(primary)
+        return OcrRecipeDraft(
+            draft = primary,
+            drafts = mappedDrafts,
+            sourceScanUploadId = sourceScanUploadId,
+            scanUrl = scanUrl
+        )
+    }
 }

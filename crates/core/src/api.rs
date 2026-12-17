@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Difficulty, UserPublic};
+use crate::models::{Difficulty, RecipeDetail, UserPublic};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegisterRequest {
@@ -331,8 +331,60 @@ pub struct ToggleShoppingItemRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrRecipeDraftResponse {
     pub draft: CreateRecipeRequest,
+    #[serde(default)]
+    pub drafts: Vec<CreateRecipeRequest>,
     pub source_scan_upload_id: String,
     pub scan_url: String,
+}
+
+impl OcrRecipeDraftResponse {
+    pub fn into_drafts(self) -> Vec<CreateRecipeRequest> {
+        if self.drafts.is_empty() {
+            vec![self.draft]
+        } else {
+            self.drafts
+        }
+    }
+}
+
+pub const MAX_BATCH_RECIPES: usize = 25;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchCreateRecipesRequest {
+    pub recipes: Vec<CreateRecipeRequest>,
+}
+
+impl BatchCreateRecipesRequest {
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        if self.recipes.is_empty() {
+            return Err(vec!["At least one recipe is required".to_string()]);
+        }
+        if self.recipes.len() > MAX_BATCH_RECIPES {
+            return Err(vec![format!(
+                "A maximum of {MAX_BATCH_RECIPES} recipes can be created at once"
+            )]);
+        }
+
+        let mut errors = Vec::new();
+        for (idx, recipe) in self.recipes.iter().enumerate() {
+            if let Err(recipe_errors) = recipe.validate() {
+                for err in recipe_errors {
+                    errors.push(format!("Recipe {}: {err}", idx + 1));
+                }
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchCreateRecipesResponse {
+    pub recipes: Vec<RecipeDetail>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,4 +393,85 @@ pub struct Paginated<T> {
     pub total: i64,
     pub limit: i64,
     pub offset: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_recipe(title: &str) -> CreateRecipeRequest {
+        CreateRecipeRequest {
+            title: title.to_string(),
+            description: String::new(),
+            prep_time: 5,
+            cook_time: 10,
+            servings: 2,
+            difficulty: Difficulty::Easy,
+            category: String::new(),
+            cuisine: String::new(),
+            image_url: None,
+            source_scan_upload_id: None,
+            ingredients: Vec::new(),
+            instructions: Vec::new(),
+            tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn ocr_response_into_drafts_uses_drafts_when_present() {
+        let r1 = sample_recipe("Receta 1");
+        let r2 = sample_recipe("Receta 2");
+        let resp = OcrRecipeDraftResponse {
+            draft: r1.clone(),
+            drafts: vec![r1.clone(), r2.clone()],
+            source_scan_upload_id: "u1".to_string(),
+            scan_url: "/uploads/u1".to_string(),
+        };
+        let drafts = resp.into_drafts();
+        assert_eq!(drafts, vec![r1, r2]);
+    }
+
+    #[test]
+    fn ocr_response_into_drafts_falls_back_to_single_draft_when_drafts_empty() {
+        let r1 = sample_recipe("Tortilla");
+        let resp = OcrRecipeDraftResponse {
+            draft: r1.clone(),
+            drafts: Vec::new(),
+            source_scan_upload_id: "u1".to_string(),
+            scan_url: "/uploads/u1".to_string(),
+        };
+        let drafts = resp.into_drafts();
+        assert_eq!(drafts, vec![r1]);
+    }
+
+    #[test]
+    fn batch_create_request_validation_enforces_bounds_and_per_recipe_rules() {
+        let empty = BatchCreateRecipesRequest { recipes: vec![] };
+        assert_eq!(
+            empty.validate().unwrap_err(),
+            vec!["At least one recipe is required"]
+        );
+
+        let too_many = BatchCreateRecipesRequest {
+            recipes: (0..=MAX_BATCH_RECIPES)
+                .map(|i| sample_recipe(&format!("Receta {i}")))
+                .collect(),
+        };
+        assert!(too_many
+            .validate()
+            .unwrap_err()
+            .iter()
+            .any(|e| e.contains("maximum of 25")));
+
+        let invalid_item = BatchCreateRecipesRequest {
+            recipes: vec![sample_recipe("Válida"), sample_recipe("   ")],
+        };
+        let errs = invalid_item.validate().unwrap_err();
+        assert_eq!(errs, vec!["Recipe 2: Title is required"]);
+
+        let valid = BatchCreateRecipesRequest {
+            recipes: vec![sample_recipe("Receta 1"), sample_recipe("Receta 2")],
+        };
+        assert!(valid.validate().is_ok());
+    }
 }

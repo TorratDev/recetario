@@ -118,6 +118,7 @@ data class NewRecipe(
 
 data class OcrRecipeDraft(
     val draft: NewRecipe,
+    val drafts: List<NewRecipe> = listOf(draft),
     val sourceScanUploadId: String,
     val scanUrl: String
 )

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,7 +22,9 @@ import androidx.compose.material.icons.filled.Error
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,6 +48,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun RecipeCreateScreen(
     onCreated: (String) -> Unit,
+    onCreatedBatch: () -> Unit = {},
     viewModel: RecipeCreateViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -85,6 +89,12 @@ fun RecipeCreateScreen(
 
     LaunchedEffect(state.createdRecipeId) {
         state.createdRecipeId?.let(onCreated)
+    }
+
+    LaunchedEffect(state.createdBatchCount) {
+        if (state.createdBatchCount != null) {
+            onCreatedBatch()
+        }
     }
 
     Column(
@@ -208,24 +218,228 @@ fun RecipeCreateScreen(
             }
         }
 
+        if (state.isBatchMode) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Lote: ${state.selectedBatchCount}/${state.batchDrafts.size} seleccionadas",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        TextButton(onClick = viewModel::discardBatch) {
+                            Text("Descartar lote")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.batchDrafts.forEachIndexed { idx, item ->
+                            val isActive = idx == state.activeDraftIndex
+                            val titleText = if (isActive) state.title else item.recipe.title
+                            val label = "${idx + 1}. ${titleText.ifBlank { "Sin título" }}"
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = item.included,
+                                    onCheckedChange = { viewModel.toggleDraftIncluded(idx) }
+                                )
+                                FilterChip(
+                                    selected = isActive,
+                                    onClick = { viewModel.selectDraft(idx) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = state.title,
             onValueChange = viewModel::onTitleChange,
             label = { Text("Título") },
             modifier = Modifier.fillMaxWidth()
         )
+        if (state.isBatchMode) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Lote: ${state.selectedBatchCount}/${state.batchDrafts.size} seleccionadas",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        TextButton(onClick = viewModel::discardBatch) {
+                            Text("Descartar lote")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.batchDrafts.forEachIndexed { idx, item ->
+                            val isActive = idx == state.activeDraftIndex
+                            val titleText = if (isActive) state.title else item.recipe.title
+                            val label = "${idx + 1}. ${titleText.ifBlank { "Sin título" }}"
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = item.included,
+                                    onCheckedChange = { viewModel.toggleDraftIncluded(idx) }
+                                )
+                                FilterChip(
+                                    selected = isActive,
+                                    onClick = { viewModel.selectDraft(idx) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = state.description,
             onValueChange = viewModel::onDescriptionChange,
             label = { Text("Descripción") },
             modifier = Modifier.fillMaxWidth()
         )
+        if (state.isBatchMode) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Lote: ${state.selectedBatchCount}/${state.batchDrafts.size} seleccionadas",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        TextButton(onClick = viewModel::discardBatch) {
+                            Text("Descartar lote")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.batchDrafts.forEachIndexed { idx, item ->
+                            val isActive = idx == state.activeDraftIndex
+                            val titleText = if (isActive) state.title else item.recipe.title
+                            val label = "${idx + 1}. ${titleText.ifBlank { "Sin título" }}"
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = item.included,
+                                    onCheckedChange = { viewModel.toggleDraftIncluded(idx) }
+                                )
+                                FilterChip(
+                                    selected = isActive,
+                                    onClick = { viewModel.selectDraft(idx) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = state.cookTime,
             onValueChange = viewModel::onCookTimeChange,
             label = { Text("Tiempo de cocción (minutos)") },
             modifier = Modifier.fillMaxWidth()
         )
+        if (state.isBatchMode) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Lote: ${state.selectedBatchCount}/${state.batchDrafts.size} seleccionadas",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        TextButton(onClick = viewModel::discardBatch) {
+                            Text("Descartar lote")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.batchDrafts.forEachIndexed { idx, item ->
+                            val isActive = idx == state.activeDraftIndex
+                            val titleText = if (isActive) state.title else item.recipe.title
+                            val label = "${idx + 1}. ${titleText.ifBlank { "Sin título" }}"
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = item.included,
+                                    onCheckedChange = { viewModel.toggleDraftIncluded(idx) }
+                                )
+                                FilterChip(
+                                    selected = isActive,
+                                    onClick = { viewModel.selectDraft(idx) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = state.servings,
             onValueChange = viewModel::onServingsChange,
@@ -257,13 +471,23 @@ fun RecipeCreateScreen(
 
         Button(
             onClick = viewModel::save,
-            enabled = !state.isSaving && state.title.isNotBlank(),
+            enabled = if (state.isBatchMode) {
+                !state.isSaving && state.selectedBatchCount > 0
+            } else {
+                !state.isSaving && state.title.isNotBlank()
+            },
             modifier = Modifier.fillMaxWidth()
         ) {
             if (state.isSaving) {
                 CircularProgressIndicator(modifier = Modifier.padding(2.dp))
             } else {
-                Text("Guardar receta")
+                val label = if (state.isBatchMode) {
+                    val count = state.selectedBatchCount
+                    if (count == 1) "Guardar 1 receta" else "Guardar $count recetas"
+                } else {
+                    "Guardar receta"
+                }
+                Text(label)
             }
         }
     }

@@ -88,6 +88,11 @@ fun RecipeNavigation(
                     navController.navigate(Routes.recipeDetail(id)) {
                         popUpTo(Routes.RECIPE_CREATE) { inclusive = true }
                     }
+                },
+                onCreatedBatch = {
+                    navController.navigate(Routes.RECIPES) {
+                        popUpTo(Routes.RECIPES) { inclusive = true }
+                    }
                 }
             )
         }
